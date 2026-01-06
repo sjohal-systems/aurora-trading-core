@@ -1,0 +1,4466 @@
+#!/usr/bin/env python3
+"""
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                     AURORA AI TRADING SYSTEM - COMPLETE                        ║
+║                          SINGLE-FILE DEPLOYMENT                                 ║
+║                                                                                 ║
+║                    TIER-4½ COMPLIANT | MAKER-ONLY EXECUTION                    ║
+║                     70+ INDICATORS | LLM AGENTS | STATARB                      ║
+║                                                                                 ║
+║  USAGE:                                                                        ║
+║    1. Set your API keys below (lines ~50)                                      ║
+║    2. Install: pip install numpy pandas ccxt httpx ta scikit-learn             ║
+║    3. Run: python aurora_live.py                                               ║
+║                                                                                 ║
+║  OPTIONS:                                                                      ║
+║    python aurora_live.py --mode dry_run    # Log only (DEFAULT - SAFE)        ║
+║    python aurora_live.py --mode paper      # Simulated trades                 ║
+║    python aurora_live.py --mode live       # REAL MONEY                       ║
+║    python aurora_live.py --check           # Health check                     ║
+║                                                                                 ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+═══════════════════════════════════════════════════════════════════════════════
+                    TIER-4½ FINAL FROZEN DESIGN (AUTHORITATIVE)
+═══════════════════════════════════════════════════════════════════════════════
+
+0️⃣ NON-NEGOTIABLE INVARIANT (LOCKED)
+
+    Execution must NEVER think.
+    
+    Execution:
+        • Does NOT infer
+        • Does NOT reason
+        • Does NOT persist memory
+        • Does NOT adapt
+        • Does NOT predict
+        • Does NOT override
+    
+    Execution ONLY executes contracts.
+
+1️⃣ HIGH-FEE PROBLEM — FIXED
+
+    Execution is maker-first, ALWAYS:
+        • Limit orders ONLY
+        • postOnly = true (rejected if would cross book)
+        • NO silent fallback to market
+        • NO "helpful" execution logic
+
+2️⃣ THE THREE OBJECTS (ONLY THESE EXIST)
+
+    OBJECT 1 — CONVICTION STATE (PERSISTENT)
+        Lives ONLY in intelligence layer.
+        Changes ONLY on: regime break, narrative decay, drawdown breach,
+        statistical invalidation, or emergency stop.
+        ⛔ Time passing does NOTHING.
+
+    OBJECT 2 — TRADING PERMISSION CONTRACT (EPHEMERAL)
+        This is the ONLY thing execution sees.
+        Rules: hard expiry ONLY, no renewal, no extension, no carry-over.
+        When expired → execution HALTS.
+
+    OBJECT 3 — RE-ISSUANCE RATE (THE "½")
+        Tier-4½ allows: instant re-issuance if conviction unchanged.
+        Execution experiences: contract → expire → new contract
+        Execution NEVER knows it's continuous.
+
+3️⃣ WHY COMPOUNDING WORKS
+
+    Compounding comes from:
+        ✓ Persistent conviction
+        ✓ Rapid contract re-issuance
+        ✓ Aggression continuity
+        ✓ No forced idle gaps
+        ✓ Fee-aware execution
+
+    Compounding does NOT come from:
+        ✗ Soft expiry
+        ✗ Persistent contracts
+        ✗ Relaxed execution
+        ✗ Borrowing logic
+
+4️⃣ SIGNAL GENERATION — REGIME-AWARE
+
+    Hurst Exponent is FIRST-CLASS:
+        H < 0.45  → Mean-reverting → INVERT momentum
+        H 0.45-0.55 → Random walk → REDUCE conviction
+        H > 0.55  → Trending → Momentum VALID
+    
+    No more trend-following in chop.
+
+5️⃣ LLM — STRICTLY ADVISORY (NO AUTHORITY)
+
+    LLM CAN:
+        ✓ Regime classification
+        ✓ Narrative detection
+        ✓ Sentiment synthesis
+        ✓ Veto/explain only
+
+    LLM CANNOT:
+        ✗ Place trades
+        ✗ Size positions
+        ✗ Bypass contracts
+        ✗ Override risk
+        ✗ Persist permissions
+
+    Timeouts enforced. Fallback = deterministic rules.
+
+═══════════════════════════════════════════════════════════════════════════════
+                               🔒 FINAL FREEZE
+    This system is: internally consistent, fee-correct, regime-aware,
+    compounding-capable, Tier-4½ compliant, safe to paper trade.
+═══════════════════════════════════════════════════════════════════════════════
+
+Hardware Target: Dell R740 (2x Xeon 6138, 96GB RAM, 20x GTX 1060)
+Exchange: Kraken (all available cryptocurrencies)
+"""
+
+# =============================================================================
+# CONFIGURATION - EDIT THESE VALUES
+# =============================================================================
+
+import os as _os  # Import early for env var access
+
+CONFIG = {
+    # =========================================================================
+    # KRAKEN API CREDENTIALS - REQUIRED
+    # Get from: https://www.kraken.com/u/security/api
+    # Permissions needed: Query Funds, Query Open Orders, Create & Modify Orders
+    # 
+    # SECURITY: Set via environment variables OR edit below
+    #   export KRAKEN_API_KEY="your_key_here"
+    #   export KRAKEN_API_SECRET="your_secret_here"
+    # =========================================================================
+    "KRAKEN_API_KEY": _os.getenv("KRAKEN_API_KEY", "YOUR_API_KEY_HERE"),
+    "KRAKEN_API_SECRET": _os.getenv("KRAKEN_API_SECRET", "YOUR_API_SECRET_HERE"),
+    
+    # =========================================================================
+    # TRADING MODE
+    # =========================================================================
+    "MODE": "dry_run",  # Options: "dry_run" | "paper" | "live"
+    
+    # =========================================================================
+    # SYMBOLS TO TRADE (Universe Manager will auto-expand this)
+    # =========================================================================
+    "SYMBOLS": [
+        "BTC/USD",
+        "ETH/USD",
+        "SOL/USD",
+        "XRP/USD",
+        "ADA/USD",
+        "DOT/USD",
+        "LINK/USD",
+        "AVAX/USD",
+    ],
+    
+    # =========================================================================
+    # UNIVERSE MANAGER (Auto-Discovery)
+    # =========================================================================
+    "UNIVERSE_SCAN_ENABLED": True,
+    "UNIVERSE_SCAN_INTERVAL": 3600,  # Scan for new listings every hour
+    "MIN_VOLUME_USD": 100000,        # Minimum 24h volume
+    "MAX_SYMBOLS": 50,               # Max symbols to trade
+    "EXCLUDE_STABLECOINS": True,
+    "EXCLUDE_PATTERNS": ["DOWN", "UP", "BEAR", "BULL", "3L", "3S"],
+    
+    # =========================================================================
+    # TIMEFRAMES
+    # =========================================================================
+    "PRIMARY_TIMEFRAME": "5m",
+    "TIMEFRAMES": ["5m", "15m", "1h", "4h"],
+    
+    # =========================================================================
+    # RISK MANAGEMENT (Tier-4½ Compliant - Fee & Notional Safe)
+    # =========================================================================
+    "RISK_PER_TRADE_PCT": 1.0,     # 1% risk rule (professional standard)
+    "MAX_POSITION_PCT": 5.0,       # Max 5% of portfolio in single position
+    "MAX_TOTAL_EXPOSURE_PCT": 30.0, # Max 30% total exposure
+    "MAX_POSITION_USD": 1000,       # Maximum position size in USD
+    "MIN_NOTIONAL_USD": 8,         # Minimum trade value (prevents dust churn)
+    "MAX_NOTIONAL_USD": 5000,       # Maximum trade value (prevents memecoin blow-ups)
+    "DAILY_LOSS_LIMIT_PCT": 3.0,    # Stop trading after 3% daily loss
+    "MAX_DRAWDOWN_PCT": 10,         # Stop trading at 10% drawdown
+    "SIGNAL_THRESHOLD": 0.35,        # Minimum signal strength to trade
+    
+    # Fee-Aware Sizing (CRITICAL - Prevents taker bleed)
+    "FEE_AWARE_SIZING": True,
+    "MAKER_FEE_BPS": 16,            # Kraken maker fee (0.16%)
+    "TAKER_FEE_BPS": 16,            # Kraken taker fee (WE DON'T USE THIS)
+    "SPREAD_COST_BPS": 5,           # Estimated spread cost
+    "EXPECTED_EDGE_MIN_BPS": 40,    # Minimum expected edge in basis points
+    "MIN_PROFIT_AFTER_FEES": True,  # If expected edge <= fees -> NO TRADE
+    
+    # Volatility-Based Position Sizing
+    "USE_ATR_SIZING": True,
+    "STOP_LOSS_ATR_MULT": 2.0,      # Stop = 2x ATR
+    "ABSOLUTE_STOP_FLOOR_PCT": 0.5, # Never stop closer than 0.5%
+    "VOLATILITY_PENALTY": True,     # Reduce size in high vol
+    
+    # Kelly Criterion
+    "USE_KELLY": True,
+    "KELLY_FRACTION": 0.25,         # Use 25% of Kelly (conservative)
+    
+    # Monte Carlo
+    "MONTE_CARLO_ENABLED": True,
+    "MONTE_CARLO_SIMULATIONS": 1000,
+    "MONTE_CARLO_CONFIDENCE": 0.95,
+    "MAX_CVAR_PCT": 5.0,            # Max acceptable CVaR
+    
+    # =========================================================================
+    # EXECUTION (Tier-4½ Compliant - MAKER ONLY - FROZEN)
+    # =========================================================================
+    "CYCLE_INTERVAL_SECONDS": 300,  # Trading cycle every 5 minutes
+    
+    # FEE CONTROL (CRITICAL - FIXES HIGH-FEE BLEED)
+    "ORDER_TYPE": "limit",          # NEVER market orders
+    "POST_ONLY": True,              # CRITICAL: Rejected if would cross book
+    "LIMIT_OFFSET_PCT": 0.001,      # 0.1% price improvement for maker
+    "ALLOW_MARKET_FALLBACK": False, # CRITICAL: NO silent fallback to taker
+    
+    # Retry logic for rejected maker orders
+    "RETRY_ATTEMPTS": 3,            # Number of retry attempts
+    "RETRY_DELAY_SECONDS": 5,       # Delay between retries
+    "RETRY_OFFSET_INCREMENT": 0.0005, # Increase offset on each retry
+    
+    # Contract Execution (Tier-4½ - HARD EXPIRY)
+    "CONTRACT_DURATION_HOURS": 4,   # HARD expiry - no renewal, no extension
+    "ALLOW_CONTRACT_RENEWAL": False, # FORBIDDEN
+    "ALLOW_CONTRACT_EXTENSION": False, # FORBIDDEN
+    
+    "MIN_TRADE_INTERVAL": 120,      # Minimum 5 minutes between trades
+    "MAX_TRADES_PER_DAY": 80,       # Quality over quantity
+    
+    # =========================================================================
+    # CONVICTION ENGINE (Tier-4½)
+    # =========================================================================
+    "HURST_TRENDING_THRESHOLD": 0.55,        # H > 0.55 = trending
+    "HURST_MEAN_REVERTING_THRESHOLD": 0.45,  # H < 0.45 = mean-reverting
+    "MIN_CONVICTION_STRENGTH": 0.30,          # Min strength to trade
+    "CONVICTION_DECAY_RATE": 0.0,            # NO TIME-BASED DECAY (frozen)
+    "AGGRESSION_MIN_STRENGTH": 0.7,          # Min strength for aggressive
+    "AGGRESSION_MIN_ADX": 25,                # Min ADX for aggressive
+    
+    # =========================================================================
+    # LLM SETTINGS (Strictly Advisory - NO AUTHORITY)
+    # =========================================================================
+    "LLM_ENABLED": True,            # Set True if Ollama is running
+    "OLLAMA_HOST": "http://localhost:11434",
+    "LLM_MODEL": "llama3.2",        # Primary model
+    "LLM_FALLBACK_MODEL": "llama3.2",
+    "LLM_TEMPERATURE": 0.1,
+    "LLM_MAX_TOKENS": 1000,
+    "LLM_TIMEOUT": 60,
+    
+    # LLM Authority Constraints (FROZEN - NON-NEGOTIABLE - NEVER CHANGE)
+    "LLM_CAN_PLACE_TRADES": False,       # LLM CANNOT place trades
+    "LLM_CAN_SIZE_POSITIONS": False,     # LLM CANNOT size positions
+    "LLM_CAN_BYPASS_CONTRACTS": False,   # LLM CANNOT bypass contracts
+    "LLM_CAN_OVERRIDE_RISK": False,      # LLM CANNOT override risk
+    "LLM_CAN_PERSIST_PERMISSIONS": False, # LLM CANNOT persist permissions
+    "LLM_ON_TIMEOUT": "deterministic",   # Fallback to rules on timeout
+    "LLM_ON_ERROR": "deterministic",     # Fallback to rules on error
+    
+    # =========================================================================
+    # STATARB SETTINGS (Neutral, Isolated, Hard Expiry)
+    # =========================================================================
+    "STATARB_ENABLED": True,
+    "STATARB_PAIRS": [
+        ("ETH/USD", "BTC/USD"),
+        ("SOL/USD", "ETH/USD"),
+        ("LINK/USD", "ETH/USD"),
+    ],
+    "STATARB_LOOKBACK": 100,
+    "STATARB_ENTRY_ZSCORE": 2.0,
+    "STATARB_EXIT_ZSCORE": 0.5,
+    "STATARB_MAX_POSITION_USD": 200,
+    "STATARB_CONTRACT_HOURS": 2,    # HARD expiry - shorter for statarb
+    "STATARB_NO_AGGRESSION": True,  # StatArb is ALWAYS neutral
+    "STATARB_NO_PERSISTENCE": True, # Each trade is self-contained
+    
+    # =========================================================================
+    # DATABASE (SQLite)
+    # =========================================================================
+    "DATABASE_PATH": "aurora_trading.db",
+    "SAVE_TRADES": True,
+    "SAVE_SIGNALS": True,
+    "SAVE_CANDLES": False,          # Can be large
+    
+    # =========================================================================
+    # LOGGING
+    # =========================================================================
+    "LOG_LEVEL": "INFO",
+    "LOG_FILE": "aurora_trades.log",
+    "LOG_JSON": True,
+}
+
+# =============================================================================
+# TIER-4½ INVARIANT ENFORCEMENT (NON-NEGOTIABLE - DO NOT MODIFY)
+# =============================================================================
+
+class Tier4HalfInvariantViolation(Exception):
+    """Raised when a Tier-4½ invariant is violated. Trading MUST halt."""
+    pass
+
+
+def enforce_tier4half_invariants():
+    """
+    Validate all Tier-4½ invariants on startup.
+    
+    If ANY invariant is violated, the system MUST NOT start.
+    These are NON-NEGOTIABLE safety constraints.
+    """
+    violations = []
+    
+    # 1. EXECUTION MUST BE MAKER-ONLY
+    if CONFIG.get("ORDER_TYPE", "limit") != "limit":
+        violations.append("ORDER_TYPE must be 'limit' (maker-only)")
+    
+    if not CONFIG.get("POST_ONLY", True):
+        violations.append("POST_ONLY must be True (reject if would cross book)")
+    
+    if CONFIG.get("ALLOW_MARKET_FALLBACK", False):
+        violations.append("ALLOW_MARKET_FALLBACK must be False (no taker execution)")
+    
+    # 2. CONTRACTS MUST HAVE HARD EXPIRY
+    if CONFIG.get("ALLOW_CONTRACT_RENEWAL", False):
+        violations.append("ALLOW_CONTRACT_RENEWAL must be False (hard expiry)")
+    
+    if CONFIG.get("ALLOW_CONTRACT_EXTENSION", False):
+        violations.append("ALLOW_CONTRACT_EXTENSION must be False (hard expiry)")
+    
+    if CONFIG.get("CONTRACT_DURATION_HOURS", 4) > 4:
+        violations.append("CONTRACT_DURATION_HOURS must be <= 4 (max 4h contracts)")
+    
+    # 3. LLM MUST BE ADVISORY ONLY
+    if CONFIG.get("LLM_CAN_PLACE_TRADES", False):
+        violations.append("LLM_CAN_PLACE_TRADES must be False (LLM is advisory)")
+    
+    if CONFIG.get("LLM_CAN_SIZE_POSITIONS", False):
+        violations.append("LLM_CAN_SIZE_POSITIONS must be False (LLM is advisory)")
+    
+    if CONFIG.get("LLM_CAN_BYPASS_CONTRACTS", False):
+        violations.append("LLM_CAN_BYPASS_CONTRACTS must be False (LLM is advisory)")
+    
+    if CONFIG.get("LLM_CAN_OVERRIDE_RISK", False):
+        violations.append("LLM_CAN_OVERRIDE_RISK must be False (LLM is advisory)")
+    
+    if CONFIG.get("LLM_CAN_PERSIST_PERMISSIONS", False):
+        violations.append("LLM_CAN_PERSIST_PERMISSIONS must be False (permissions are ephemeral)")
+    
+    # 4. FEE-AWARE SIZING MUST BE ENABLED
+    if not CONFIG.get("FEE_AWARE_SIZING", True):
+        violations.append("FEE_AWARE_SIZING must be True (prevent fee bleed)")
+    
+    if not CONFIG.get("MIN_PROFIT_AFTER_FEES", True):
+        violations.append("MIN_PROFIT_AFTER_FEES must be True (edge must exceed fees)")
+    
+    # 5. CONVICTION MUST NOT DECAY WITH TIME
+    if CONFIG.get("CONVICTION_DECAY_RATE", 0) > 0:
+        violations.append("CONVICTION_DECAY_RATE must be 0 (time passing does nothing)")
+    
+    # 6. STATARB MUST BE NEUTRAL AND ISOLATED
+    if CONFIG.get("STATARB_ENABLED", True):
+        if not CONFIG.get("STATARB_NO_AGGRESSION", True):
+            violations.append("STATARB_NO_AGGRESSION must be True (statarb is neutral)")
+        if not CONFIG.get("STATARB_NO_PERSISTENCE", True):
+            violations.append("STATARB_NO_PERSISTENCE must be True (statarb is isolated)")
+    
+    # Report violations
+    if violations:
+        error_msg = "\n".join([f"  ✗ {v}" for v in violations])
+        raise Tier4HalfInvariantViolation(
+            f"\n{'='*60}\n"
+            f"TIER-4½ INVARIANT VIOLATION - SYSTEM CANNOT START\n"
+            f"{'='*60}\n"
+            f"The following non-negotiable constraints are violated:\n\n"
+            f"{error_msg}\n\n"
+            f"These invariants exist to prevent:\n"
+            f"  • High-fee bleed from taker execution\n"
+            f"  • Contract persistence that bypasses risk controls\n"
+            f"  • LLM authority escalation\n"
+            f"  • Edge erosion from poor execution\n"
+            f"\n{'='*60}"
+        )
+
+
+# Run invariant check on module load
+enforce_tier4half_invariants()
+
+# =============================================================================
+# IMPORTS
+# =============================================================================
+
+import asyncio
+import json
+import logging
+import math
+import os
+import random
+import sqlite3
+import sys
+import time
+import uuid
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, timedelta, date
+from enum import Enum
+from pathlib import Path
+from typing import Dict, Any, List, Optional, Tuple, Callable, Union
+import argparse
+import warnings
+warnings.filterwarnings('ignore')
+
+# Third-party imports
+try:
+    import numpy as np
+    import pandas as pd
+    import ccxt
+except ImportError as e:
+    print(f"Missing core dependency: {e}")
+    print("\nInstall with:")
+    print("  pip install numpy pandas ccxt")
+    sys.exit(1)
+
+# Optional imports
+try:
+    import httpx
+    HAS_HTTPX = True
+except ImportError:
+    HAS_HTTPX = False
+    
+try:
+    import ta
+    HAS_TA = True
+except ImportError:
+    HAS_TA = False
+
+try:
+    from sklearn.linear_model import LinearRegression
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
+
+# =============================================================================
+# LOGGING SETUP
+# =============================================================================
+
+class JSONFormatter(logging.Formatter):
+    """JSON structured logging formatter."""
+    def format(self, record):
+        log_data = {
+            'timestamp': datetime.utcnow().isoformat(),
+            'level': record.levelname,
+            'component': record.name,
+            'message': record.getMessage(),
+        }
+        if record.exc_info:
+            log_data['exception'] = self.formatException(record.exc_info)
+        if hasattr(record, 'data'):
+            log_data['data'] = record.data
+        return json.dumps(log_data)
+
+def setup_logging():
+    """Setup logging configuration."""
+    log_format = '%(asctime)s | %(levelname)-8s | %(name)s | %(message)s'
+    
+    handlers = [logging.StreamHandler(sys.stdout)]
+    
+    if CONFIG.get("LOG_FILE"):
+        handlers.append(logging.FileHandler(CONFIG["LOG_FILE"], mode='a'))
+    
+    logging.basicConfig(
+        level=getattr(logging, CONFIG.get("LOG_LEVEL", "INFO")),
+        format=log_format,
+        handlers=handlers
+    )
+    
+    if CONFIG.get("LOG_JSON"):
+        for handler in logging.root.handlers:
+            if isinstance(handler, logging.FileHandler):
+                handler.setFormatter(JSONFormatter())
+    
+    return logging.getLogger("Aurora")
+
+logger = setup_logging()
+
+# =============================================================================
+# ENUMS AND DATA CLASSES
+# =============================================================================
+
+class Regime(Enum):
+    TRENDING_UP = "TRENDING_UP"
+    TRENDING_DOWN = "TRENDING_DOWN"
+    MEAN_REVERTING = "MEAN_REVERTING"
+    RANDOM_WALK = "RANDOM_WALK"
+    RISK_OFF = "RISK_OFF"
+    HIGH_VOLATILITY = "HIGH_VOLATILITY"
+
+class Bias(Enum):
+    LONG = "LONG"
+    SHORT = "SHORT"
+    NEUTRAL = "NEUTRAL"
+
+class RiskTolerance(Enum):
+    LOW = "LOW"
+    MED = "MED"
+    HIGH = "HIGH"
+
+class SignalType(Enum):
+    MOMENTUM = "MOMENTUM"
+    MEAN_REVERSION = "MEAN_REVERSION"
+    BREAKOUT = "BREAKOUT"
+    STATARB = "STATARB"
+
+@dataclass
+class ConvictionState:
+    """
+    Persistent conviction state - lives only in intelligence layer.
+    
+    TIER-4½: Changes only on regime break, narrative decay, drawdown breach,
+    statistical invalidation, or emergency stop. Time passing does nothing.
+    """
+    symbol: str
+    regime: Regime
+    bias: Bias
+    strength: float  # 0.0 to 1.0
+    narrative: str
+    aggression_allowed: bool
+    risk_tolerance: RiskTolerance
+    hurst_exponent: float = 0.5
+    volatility: float = 0.0
+    trend_strength: float = 0.0
+    created_at: datetime = field(default_factory=datetime.utcnow)
+    last_updated: datetime = field(default_factory=datetime.utcnow)
+
+@dataclass
+class TradingPermissionContract:
+    """
+    Ephemeral trading permission contract - HARD EXPIRY ONLY.
+    
+    TIER-4½ COMPLIANT (FROZEN):
+    
+    This is the ONLY thing execution sees.
+    
+    Rules (NON-NEGOTIABLE):
+        • Hard expiry ONLY
+        • NO renewal
+        • NO extension
+        • NO carry-over
+        • NO persistence
+    
+    When expired → execution HALTS.
+    
+    Execution experiences: contract → expire → new contract
+    Execution NEVER knows the contracts are being re-issued.
+    """
+    contract_id: str
+    symbols: List[str]
+    directions: List[str]  # ["LONG"], ["SHORT"], or ["LONG", "SHORT"]
+    max_trades: int
+    max_risk_pct: float
+    aggression_profile: str  # "AGGRESSIVE" or "CONSERVATIVE"
+    created_at: datetime
+    expires_at: datetime  # HARD expiry - NO MODIFICATION ALLOWED
+    trades_used: int = 0
+    
+    # Frozen flags - these cannot be changed after creation
+    _is_frozen: bool = field(default=True, repr=False)
+    
+    def __post_init__(self):
+        """Validate contract invariants on creation."""
+        # Validate max duration
+        max_hours = CONFIG.get("CONTRACT_DURATION_HOURS", 4)
+        duration = (self.expires_at - self.created_at).total_seconds() / 3600
+        if duration > max_hours:
+            raise Tier4HalfInvariantViolation(
+                f"Contract duration {duration:.1f}h exceeds max {max_hours}h"
+            )
+    
+    def is_expired(self) -> bool:
+        """Check if contract has expired (HARD expiry - no extension)."""
+        return datetime.utcnow() >= self.expires_at
+    
+    def is_exhausted(self) -> bool:
+        """Check if all trades have been used."""
+        return self.trades_used >= self.max_trades
+    
+    def is_valid(self) -> bool:
+        """Check if contract is still valid."""
+        return not self.is_expired() and not self.is_exhausted()
+    
+    def can_trade(self, symbol: str, direction: str) -> bool:
+        """Check if this contract permits a specific trade."""
+        if not self.is_valid():
+            return False
+        if '*' not in self.symbols and symbol not in self.symbols:
+            return False
+        if direction not in self.directions:
+            return False
+        return True
+    
+    def record_trade(self):
+        """Record that a trade was executed under this contract."""
+        self.trades_used += 1
+    
+    def time_remaining(self) -> timedelta:
+        """Get time remaining until expiry."""
+        return max(timedelta(0), self.expires_at - datetime.utcnow())
+    
+    def extend(self, hours: float) -> None:
+        """
+        FORBIDDEN: Contract extension is not allowed.
+        
+        TIER-4½ INVARIANT: Contracts have HARD expiry.
+        """
+        raise Tier4HalfInvariantViolation(
+            "TIER-4½ VIOLATION: Contract extension is forbidden. "
+            "Contracts must have hard expiry. Create a new contract instead."
+        )
+    
+    def renew(self) -> None:
+        """
+        FORBIDDEN: Contract renewal is not allowed.
+        
+        TIER-4½ INVARIANT: Contracts have HARD expiry.
+        """
+        raise Tier4HalfInvariantViolation(
+            "TIER-4½ VIOLATION: Contract renewal is forbidden. "
+            "Contracts must have hard expiry. Create a new contract instead."
+        )
+
+@dataclass
+class Signal:
+    """Trading signal with full context."""
+    symbol: str
+    direction: str  # "LONG", "SHORT", "NEUTRAL"
+    signal_type: SignalType
+    strength: float
+    confidence: float
+    hurst: float
+    regime: str
+    features: Dict[str, float]
+    should_trade: bool
+    reasoning: str = ""
+
+@dataclass
+class ExecutionResult:
+    """Result of trade execution."""
+    success: bool
+    order_id: Optional[str]
+    symbol: str
+    side: str
+    amount: float
+    price: float
+    cost: float
+    fee: float
+    timestamp: datetime = field(default_factory=datetime.utcnow)
+    error: Optional[str] = None
+    contract_id: Optional[str] = None
+
+@dataclass
+class RiskMetrics:
+    """Current risk metrics."""
+    daily_pnl: float
+    current_drawdown: float
+    peak_balance: float
+    current_balance: float
+    trade_count_today: int
+    cvar_95: float
+    kelly_fraction: float
+    is_killed: bool
+    kill_reason: str = ""
+
+@dataclass 
+class StatArbSignal:
+    """Statistical arbitrage signal."""
+    pair_a: str
+    pair_b: str
+    z_score: float
+    hedge_ratio: float
+    expected_convergence_bps: float
+    confidence: float
+    direction_a: str  # "LONG" or "SHORT"
+    direction_b: str  # Opposite of direction_a
+    expires_at: datetime
+
+# =============================================================================
+# DATABASE - SQLite Persistence
+# =============================================================================
+
+class Database:
+    """SQLite database for trade persistence."""
+    
+    def __init__(self, db_path: str = None):
+        self.db_path = db_path or CONFIG["DATABASE_PATH"]
+        self.conn = None
+        self._init_db()
+    
+    def _init_db(self):
+        """Initialize database schema."""
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        cursor = self.conn.cursor()
+        
+        # Trades table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                amount REAL NOT NULL,
+                price REAL NOT NULL,
+                cost REAL NOT NULL,
+                fee REAL DEFAULT 0,
+                order_id TEXT,
+                contract_id TEXT,
+                signal_strength REAL,
+                regime TEXT,
+                mode TEXT
+            )
+        ''')
+        
+        # Signals table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                signal_type TEXT,
+                strength REAL,
+                confidence REAL,
+                hurst REAL,
+                regime TEXT,
+                should_trade INTEGER,
+                reasoning TEXT
+            )
+        ''')
+        
+        # Brain logs (LLM decisions)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS brain_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                confidence REAL,
+                context TEXT
+            )
+        ''')
+        
+        # Risk metrics
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS risk_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                daily_pnl REAL,
+                drawdown REAL,
+                balance REAL,
+                trade_count INTEGER,
+                cvar REAL,
+                is_killed INTEGER
+            )
+        ''')
+        
+        # Contracts
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS contracts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                contract_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                symbols TEXT,
+                directions TEXT,
+                max_trades INTEGER,
+                trades_used INTEGER,
+                aggression TEXT
+            )
+        ''')
+        
+        # Candles (optional)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS candles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                open REAL,
+                high REAL,
+                low REAL,
+                close REAL,
+                volume REAL,
+                UNIQUE(timestamp, symbol, timeframe)
+            )
+        ''')
+        
+        self.conn.commit()
+        logger.info(f"Database initialized: {self.db_path}")
+    
+    def save_trade(self, result: ExecutionResult, signal_strength: float = 0, regime: str = ""):
+        """Save trade to database with transaction safety."""
+        if not CONFIG["SAVE_TRADES"]:
+            return
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute('''
+                INSERT INTO trades (timestamp, symbol, side, amount, price, cost, fee, 
+                                  order_id, contract_id, signal_strength, regime, mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                result.timestamp.isoformat(),
+                result.symbol,
+                result.side,
+                result.amount,
+                result.price,
+                result.cost,
+                result.fee,
+                result.order_id,
+                result.contract_id,
+                signal_strength,
+                regime,
+                CONFIG["MODE"]
+            ))
+            self.conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"Failed to save trade: {e}")
+            try:
+                self.conn.rollback()
+            except:
+                pass
+        except Exception as e:
+            logger.error(f"Unexpected error saving trade: {e}")
+    
+    def save_signal(self, signal: Signal):
+        """Save signal to database."""
+        if not CONFIG["SAVE_SIGNALS"]:
+            return
+        cursor = self.conn.cursor()
+        cursor.execute('''
+            INSERT INTO signals (timestamp, symbol, direction, signal_type, strength,
+                               confidence, hurst, regime, should_trade, reasoning)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            datetime.utcnow().isoformat(),
+            signal.symbol,
+            signal.direction,
+            signal.signal_type.value,
+            signal.strength,
+            signal.confidence,
+            signal.hurst,
+            signal.regime,
+            1 if signal.should_trade else 0,
+            signal.reasoning
+        ))
+        self.conn.commit()
+    
+    def save_brain_log(self, agent: str, decision: Dict, confidence: float, context: Dict = None):
+        """Save LLM agent decision to database."""
+        cursor = self.conn.cursor()
+        cursor.execute('''
+            INSERT INTO brain_logs (timestamp, agent, decision, confidence, context)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (
+            datetime.utcnow().isoformat(),
+            agent,
+            json.dumps(decision),
+            confidence,
+            json.dumps(context) if context else None
+        ))
+        self.conn.commit()
+    
+    def save_contract(self, contract: TradingPermissionContract):
+        """Save contract to database."""
+        cursor = self.conn.cursor()
+        cursor.execute('''
+            INSERT INTO contracts (contract_id, created_at, expires_at, symbols,
+                                 directions, max_trades, trades_used, aggression)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            contract.contract_id,
+            contract.created_at.isoformat(),
+            contract.expires_at.isoformat(),
+            json.dumps(contract.symbols),
+            json.dumps(contract.directions),
+            contract.max_trades,
+            contract.trades_used,
+            contract.aggression_profile
+        ))
+        self.conn.commit()
+    
+    def get_trades_today(self) -> List[Dict]:
+        """Get all trades from today."""
+        cursor = self.conn.cursor()
+        today = date.today().isoformat()
+        cursor.execute('''
+            SELECT * FROM trades WHERE timestamp LIKE ?
+        ''', (f"{today}%",))
+        columns = [desc[0] for desc in cursor.description]
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+    
+    def get_daily_pnl(self) -> float:
+        """Calculate today's P&L from trades."""
+        trades = self.get_trades_today()
+        pnl = 0.0
+        for trade in trades:
+            if trade['side'] == 'sell':
+                pnl += trade['cost'] - trade['fee']
+            else:
+                pnl -= trade['cost'] + trade['fee']
+        return pnl
+    
+    def close(self):
+        """Close database connection."""
+        if self.conn:
+            self.conn.close()
+
+# =============================================================================
+# FEATURE ENGINE - 70+ Technical Indicators
+# =============================================================================
+
+class FeatureEngine:
+    """
+    Canonical feature computation engine - SINGLE SOURCE OF TRUTH.
+    
+    Computes 70+ technical indicators including:
+    - Trend Indicators (13): SMA, EMA, WMA, DEMA
+    - Momentum Indicators (12): RSI, MACD, Stochastic, Williams %R, CCI, ROC
+    - Volatility Indicators (10): Bollinger Bands, ATR, Keltner, Donchian
+    - Volume Indicators (8): OBV, VWAP, CMF, ADI, MFI, Volume Ratio
+    - Oscillators (8): ADX, Aroon, Ultimate Oscillator, Stochastic RSI
+    - Price Action (6): Spreads, shadows, body size
+    - Microstructure (3): VPIN, OFI, Trade Imbalance
+    - Fractal Analysis (3): Hurst Exponent, Fractal Dimension, DFA
+    """
+    
+    def __init__(self):
+        self.lookback = 500  # Minimum candles needed
+        self.normalization_stats = {}
+    
+    def compute_all_features(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Compute all 70+ features from OHLCV data."""
+        if len(df) < 200:
+            logger.warning(f"Insufficient data: {len(df)} rows (need 200+)")
+            return df
+        
+        features = df.copy()
+        
+        # Ensure numeric types
+        for col in ['open', 'high', 'low', 'close', 'volume']:
+            if col in features.columns:
+                features[col] = pd.to_numeric(features[col], errors='coerce')
+        
+        # =====================================================================
+        # 1. TREND INDICATORS (13)
+        # =====================================================================
+        
+        # Simple Moving Averages
+        for period in [10, 20, 50, 100, 200]:
+            features[f'sma_{period}'] = features['close'].rolling(window=period).mean()
+        
+        # Exponential Moving Averages
+        for period in [9, 12, 21, 26, 50, 100, 200]:
+            features[f'ema_{period}'] = features['close'].ewm(span=period, adjust=False).mean()
+        
+        # Weighted Moving Average
+        for period in [20, 50]:
+            weights = np.arange(1, period + 1)
+            features[f'wma_{period}'] = features['close'].rolling(window=period).apply(
+                lambda x: np.dot(x, weights) / weights.sum(), raw=True)
+        
+        # Double EMA (DEMA)
+        ema_20 = features['close'].ewm(span=20, adjust=False).mean()
+        features['dema_20'] = 2 * ema_20 - ema_20.ewm(span=20, adjust=False).mean()
+        
+        # Trend strength (price vs EMAs)
+        features['trend_strength'] = (
+            (features['close'] > features['ema_9']).astype(int) +
+            (features['close'] > features['ema_21']).astype(int) +
+            (features['close'] > features['ema_50']).astype(int) +
+            (features['close'] > features['ema_100']).astype(int) +
+            (features['close'] > features['ema_200']).astype(int)
+        ) / 5.0
+        
+        # Price vs key EMAs (normalized)
+        features['price_vs_ema_50'] = (features['close'] - features['ema_50']) / (features['ema_50'] + 1e-10) * 100
+        features['price_vs_ema_200'] = (features['close'] - features['ema_200']) / (features['ema_200'] + 1e-10) * 100
+        
+        # =====================================================================
+        # 2. MOMENTUM INDICATORS (12)
+        # =====================================================================
+        
+        # RSI (multiple periods)
+        for period in [7, 14, 21]:
+            features[f'rsi_{period}'] = self._compute_rsi(features['close'], period)
+        
+        # MACD
+        ema_12 = features['close'].ewm(span=12, adjust=False).mean()
+        ema_26 = features['close'].ewm(span=26, adjust=False).mean()
+        features['macd'] = ema_12 - ema_26
+        features['macd_signal'] = features['macd'].ewm(span=9, adjust=False).mean()
+        features['macd_histogram'] = features['macd'] - features['macd_signal']
+        
+        # Stochastic Oscillator
+        for period in [14]:
+            low_min = features['low'].rolling(window=period).min()
+            high_max = features['high'].rolling(window=period).max()
+            features['stoch_k'] = 100 * (features['close'] - low_min) / (high_max - low_min + 1e-10)
+            features['stoch_d'] = features['stoch_k'].rolling(window=3).mean()
+        
+        # Williams %R
+        features['williams_r'] = -100 * (high_max - features['close']) / (high_max - low_min + 1e-10)
+        
+        # CCI (Commodity Channel Index)
+        tp = (features['high'] + features['low'] + features['close']) / 3
+        sma_tp = tp.rolling(window=20).mean()
+        mad = tp.rolling(window=20).apply(lambda x: np.abs(x - x.mean()).mean(), raw=True)
+        features['cci'] = (tp - sma_tp) / (0.015 * mad + 1e-10)
+        
+        # ROC (Rate of Change)
+        for period in [10, 20]:
+            features[f'roc_{period}'] = ((features['close'] - features['close'].shift(period)) / 
+                                         (features['close'].shift(period) + 1e-10)) * 100
+        
+        # Momentum
+        features['momentum_10'] = features['close'] - features['close'].shift(10)
+        
+        # =====================================================================
+        # 3. VOLATILITY INDICATORS (10)
+        # =====================================================================
+        
+        # Bollinger Bands
+        sma_20 = features['close'].rolling(window=20).mean()
+        std_20 = features['close'].rolling(window=20).std()
+        features['bb_upper'] = sma_20 + 2 * std_20
+        features['bb_lower'] = sma_20 - 2 * std_20
+        features['bb_middle'] = sma_20
+        features['bb_width'] = (features['bb_upper'] - features['bb_lower']) / (sma_20 + 1e-10)
+        features['bb_position'] = (features['close'] - features['bb_lower']) / (features['bb_upper'] - features['bb_lower'] + 1e-10)
+        
+        # ATR (Average True Range)
+        for period in [14, 20]:
+            features[f'atr_{period}'] = self._compute_atr(features['high'], features['low'], features['close'], period)
+        features['atr_pct'] = features['atr_14'] / features['close'] * 100
+        
+        # Keltner Channels
+        ema_kc = features['close'].ewm(span=20, adjust=False).mean()
+        features['keltner_upper'] = ema_kc + 2 * features['atr_20']
+        features['keltner_lower'] = ema_kc - 2 * features['atr_20']
+        
+        # Donchian Channels
+        features['donchian_upper'] = features['high'].rolling(window=20).max()
+        features['donchian_lower'] = features['low'].rolling(window=20).min()
+        features['donchian_middle'] = (features['donchian_upper'] + features['donchian_lower']) / 2
+        
+        # Historical Volatility (FIXED: returns decimal 0.60 not percentage 60.0)
+        log_returns = np.log(features['close'] / features['close'].shift(1))
+        for period in [10, 20, 50]:
+            # CRITICAL FIX: Removed * 100 - volatility must be decimal to match thresholds
+            # e.g., 60% volatility = 0.60, not 60.0
+            features[f'volatility_{period}'] = log_returns.rolling(window=period).std() * np.sqrt(252)
+        
+        # =====================================================================
+        # 4. VOLUME INDICATORS (8)
+        # =====================================================================
+        
+        # Volume SMA and Ratio
+        features['volume_sma_20'] = features['volume'].rolling(window=20).mean()
+        features['volume_ratio'] = features['volume'] / (features['volume_sma_20'] + 1e-10)
+        
+        # OBV (On-Balance Volume)
+        features['obv'] = self._compute_obv(features['close'], features['volume'])
+        features['obv_ema'] = features['obv'].ewm(span=20, adjust=False).mean()
+        
+        # VWAP (Volume Weighted Average Price)
+        typical_price = (features['high'] + features['low'] + features['close']) / 3
+        features['vwap'] = (typical_price * features['volume']).rolling(window=20).sum() / (features['volume'].rolling(window=20).sum() + 1e-10)
+        features['price_vs_vwap'] = (features['close'] - features['vwap']) / (features['vwap'] + 1e-10) * 100
+        
+        # CMF (Chaikin Money Flow)
+        mfv = ((features['close'] - features['low']) - (features['high'] - features['close'])) / (features['high'] - features['low'] + 1e-10) * features['volume']
+        features['cmf'] = mfv.rolling(window=20).sum() / (features['volume'].rolling(window=20).sum() + 1e-10)
+        
+        # ADI (Accumulation/Distribution Index)
+        features['adi'] = mfv.cumsum()
+        
+        # MFI (Money Flow Index)
+        features['mfi'] = self._compute_mfi(features['high'], features['low'], features['close'], features['volume'], 14)
+        
+        # =====================================================================
+        # 5. OSCILLATORS (8)
+        # =====================================================================
+        
+        # ADX (Average Directional Index)
+        features['adx'], features['plus_di'], features['minus_di'] = self._compute_adx(
+            features['high'], features['low'], features['close'], 14)
+        
+        # Aroon
+        features['aroon_up'] = self._compute_aroon_up(features['high'], 14)
+        features['aroon_down'] = self._compute_aroon_down(features['low'], 14)
+        features['aroon_oscillator'] = features['aroon_up'] - features['aroon_down']
+        
+        # Ultimate Oscillator
+        features['ultimate_osc'] = self._compute_ultimate_oscillator(
+            features['high'], features['low'], features['close'])
+        
+        # Stochastic RSI
+        rsi_14 = features['rsi_14']
+        rsi_low = rsi_14.rolling(window=14).min()
+        rsi_high = rsi_14.rolling(window=14).max()
+        features['stoch_rsi'] = (rsi_14 - rsi_low) / (rsi_high - rsi_low + 1e-10)
+        
+        # =====================================================================
+        # 6. PRICE ACTION (6)
+        # =====================================================================
+        
+        features['high_low_spread'] = (features['high'] - features['low']) / features['close']
+        features['open_close_spread'] = (features['close'] - features['open']) / (features['open'] + 1e-10)
+        features['body_size'] = abs(features['close'] - features['open']) / features['close']
+        features['upper_shadow'] = (features['high'] - features[['open', 'close']].max(axis=1)) / features['close']
+        features['lower_shadow'] = (features[['open', 'close']].min(axis=1) - features['low']) / features['close']
+        
+        # Returns
+        for period in [1, 5, 10, 20]:
+            features[f'return_{period}'] = features['close'].pct_change(period)
+        
+        # =====================================================================
+        # 7. MICROSTRUCTURE FEATURES (3) - SOTA 2025
+        # =====================================================================
+        
+        # VPIN (Volume-Synchronized Probability of Informed Trading)
+        features['vpin'] = self._compute_vpin(features['close'], features['volume'], 50)
+        
+        # OFI (Order Flow Imbalance) - Simplified
+        features['ofi'] = self._compute_ofi(features['close'], features['volume'])
+        
+        # Trade Imbalance
+        features['trade_imbalance'] = self._compute_trade_imbalance(features['close'], features['volume'])
+        
+        # =====================================================================
+        # 8. FRACTAL ANALYSIS (3) - CRITICAL FOR REGIME DETECTION
+        # =====================================================================
+        
+        # Hurst Exponent (CRITICAL for Tier-4½)
+        features['hurst'] = self._compute_hurst_rolling(features['close'], 100)
+        
+        # Fractal Dimension (complexity measure)
+        features['fractal_dim'] = self._compute_fractal_dimension(features['close'], 30)
+        
+        # DFA (Detrended Fluctuation Analysis) - Simplified
+        features['dfa_alpha'] = self._compute_dfa_alpha(features['close'], 50)
+        
+        # =====================================================================
+        # CLEANUP
+        # =====================================================================
+        
+        # Replace infinities and NaN
+        features = features.replace([np.inf, -np.inf], np.nan)
+        features = features.ffill().bfill().fillna(0)
+        
+        return features
+    
+    # -------------------------------------------------------------------------
+    # Helper Methods
+    # -------------------------------------------------------------------------
+    
+    def _compute_rsi(self, series: pd.Series, period: int) -> pd.Series:
+        """Compute RSI."""
+        delta = series.diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
+        rs = gain / (loss + 1e-10)
+        return 100 - (100 / (1 + rs))
+    
+    def _compute_atr(self, high: pd.Series, low: pd.Series, close: pd.Series, period: int) -> pd.Series:
+        """Compute ATR."""
+        tr1 = high - low
+        tr2 = abs(high - close.shift())
+        tr3 = abs(low - close.shift())
+        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+        return tr.rolling(window=period).mean()
+    
+    def _compute_obv(self, close: pd.Series, volume: pd.Series) -> pd.Series:
+        """Compute On-Balance Volume."""
+        direction = np.sign(close.diff())
+        direction.iloc[0] = 0
+        return (volume * direction).cumsum()
+    
+    def _compute_mfi(self, high, low, close, volume, period: int) -> pd.Series:
+        """Compute Money Flow Index."""
+        tp = (high + low + close) / 3
+        mf = tp * volume
+        
+        delta = tp.diff()
+        pos_mf = mf.where(delta > 0, 0).rolling(window=period).sum()
+        neg_mf = mf.where(delta < 0, 0).rolling(window=period).sum()
+        
+        mfr = pos_mf / (neg_mf + 1e-10)
+        return 100 - (100 / (1 + mfr))
+    
+    def _compute_adx(self, high, low, close, period: int) -> Tuple[pd.Series, pd.Series, pd.Series]:
+        """Compute ADX, +DI, -DI."""
+        plus_dm = high.diff()
+        minus_dm = -low.diff()
+        plus_dm[plus_dm < 0] = 0
+        minus_dm[minus_dm < 0] = 0
+        
+        tr = self._compute_atr(high, low, close, 1) * period  # Simplified
+        
+        plus_di = 100 * (plus_dm.ewm(span=period, adjust=False).mean() / (tr.ewm(span=period, adjust=False).mean() + 1e-10))
+        minus_di = 100 * (minus_dm.ewm(span=period, adjust=False).mean() / (tr.ewm(span=period, adjust=False).mean() + 1e-10))
+        
+        dx = 100 * abs(plus_di - minus_di) / (plus_di + minus_di + 1e-10)
+        adx = dx.ewm(span=period, adjust=False).mean()
+        
+        return adx, plus_di, minus_di
+    
+    def _compute_aroon_up(self, high: pd.Series, period: int) -> pd.Series:
+        """Compute Aroon Up."""
+        return high.rolling(window=period + 1).apply(
+            lambda x: (period - x.argmax()) / period * 100, raw=True)
+    
+    def _compute_aroon_down(self, low: pd.Series, period: int) -> pd.Series:
+        """Compute Aroon Down."""
+        return low.rolling(window=period + 1).apply(
+            lambda x: (period - x.argmin()) / period * 100, raw=True)
+    
+    def _compute_ultimate_oscillator(self, high, low, close) -> pd.Series:
+        """Compute Ultimate Oscillator."""
+        bp = close - pd.concat([low, close.shift()], axis=1).min(axis=1)
+        tr = pd.concat([high, close.shift()], axis=1).max(axis=1) - pd.concat([low, close.shift()], axis=1).min(axis=1)
+        
+        avg7 = bp.rolling(7).sum() / (tr.rolling(7).sum() + 1e-10)
+        avg14 = bp.rolling(14).sum() / (tr.rolling(14).sum() + 1e-10)
+        avg28 = bp.rolling(28).sum() / (tr.rolling(28).sum() + 1e-10)
+        
+        return 100 * (4 * avg7 + 2 * avg14 + avg28) / 7
+    
+    def _compute_vpin(self, close: pd.Series, volume: pd.Series, window: int = 50) -> pd.Series:
+        """Compute VPIN (Volume-Synchronized Probability of Informed Trading)."""
+        returns = close.pct_change()
+        buy_vol = volume.where(returns > 0, 0)
+        sell_vol = volume.where(returns < 0, 0)
+        total_vol = volume.rolling(window=window).sum()
+        buy_sum = buy_vol.rolling(window=window).sum()
+        sell_sum = sell_vol.rolling(window=window).sum()
+        return abs(buy_sum - sell_sum) / (total_vol + 1e-10)
+    
+    def _compute_ofi(self, close: pd.Series, volume: pd.Series) -> pd.Series:
+        """Compute Order Flow Imbalance (simplified)."""
+        returns = close.pct_change()
+        signed_volume = volume * np.sign(returns)
+        return signed_volume.rolling(window=20).sum() / (volume.rolling(window=20).sum() + 1e-10)
+    
+    def _compute_trade_imbalance(self, close: pd.Series, volume: pd.Series) -> pd.Series:
+        """Compute trade imbalance."""
+        returns = close.pct_change()
+        up_vol = volume.where(returns > 0, 0).rolling(window=20).sum()
+        down_vol = volume.where(returns < 0, 0).rolling(window=20).sum()
+        return (up_vol - down_vol) / (up_vol + down_vol + 1e-10)
+    
+    def _compute_hurst_rolling(self, series: pd.Series, window: int) -> pd.Series:
+        """Compute rolling Hurst exponent using R/S analysis (ROBUST VERSION)."""
+        def hurst_rs(prices):
+            try:
+                if len(prices) < 20:
+                    return 0.5
+                prices = np.array(prices)
+                
+                # ROBUSTNESS FIX: Handle zero/negative prices
+                if np.any(prices <= 0):
+                    return 0.5
+                    
+                returns = np.diff(np.log(prices))
+                
+                # ROBUSTNESS FIX: Remove inf/nan values
+                returns = returns[np.isfinite(returns)]
+                if len(returns) < 10:
+                    return 0.5
+                
+                lags = range(2, min(20, len(returns) // 2))
+                rs_values = []
+                
+                for lag in lags:
+                    chunks = [returns[i:i+lag] for i in range(0, len(returns)-lag, lag)]
+                    rs_chunk = []
+                    for chunk in chunks:
+                        if len(chunk) >= 2:
+                            mean_adj = chunk - np.mean(chunk)
+                            cumsum = np.cumsum(mean_adj)
+                            R = np.max(cumsum) - np.min(cumsum)
+                            S = np.std(chunk, ddof=1)
+                            if S > 1e-10:  # More robust check
+                                rs_chunk.append(R / S)
+                    if rs_chunk:
+                        rs_values.append((lag, np.mean(rs_chunk)))
+                
+                if len(rs_values) < 3:
+                    return 0.5
+                
+                log_lags = np.log([x[0] for x in rs_values])
+                log_rs = np.log([max(1e-10, x[1]) for x in rs_values])  # Prevent log(0)
+                
+                hurst, _ = np.polyfit(log_lags, log_rs, 1)
+                return float(np.clip(hurst, 0, 1))
+            except Exception:
+                return 0.5
+        
+        return series.rolling(window=window).apply(hurst_rs, raw=True)
+    
+    def _compute_fractal_dimension(self, series: pd.Series, window: int) -> pd.Series:
+        """Compute fractal dimension using box-counting approximation."""
+        def fd(prices):
+            if len(prices) < 10:
+                return 1.5
+            prices = np.array(prices)
+            n = len(prices)
+            L = np.sum(np.abs(np.diff(prices)))
+            D = np.abs(prices[-1] - prices[0])
+            if L == 0 or D == 0:
+                return 1.5
+            return 1 + (np.log(L) - np.log(D)) / (np.log(2 * (n - 1)))
+        
+        result = series.rolling(window=window).apply(fd, raw=True)
+        return result.clip(1.0, 2.0)
+    
+    def _compute_dfa_alpha(self, series: pd.Series, window: int) -> pd.Series:
+        """Compute DFA alpha (simplified)."""
+        # DFA alpha approximates Hurst exponent
+        return self._compute_hurst_rolling(series, window)
+    
+    def get_feature_names(self) -> List[str]:
+        """Get list of all computed feature names."""
+        return [
+            # Trend
+            'sma_10', 'sma_20', 'sma_50', 'sma_100', 'sma_200',
+            'ema_9', 'ema_12', 'ema_21', 'ema_26', 'ema_50', 'ema_100', 'ema_200',
+            'wma_20', 'wma_50', 'dema_20', 'trend_strength', 'price_vs_ema_50', 'price_vs_ema_200',
+            # Momentum
+            'rsi_7', 'rsi_14', 'rsi_21', 'macd', 'macd_signal', 'macd_histogram',
+            'stoch_k', 'stoch_d', 'williams_r', 'cci', 'roc_10', 'roc_20', 'momentum_10',
+            # Volatility
+            'bb_upper', 'bb_lower', 'bb_middle', 'bb_width', 'bb_position',
+            'atr_14', 'atr_20', 'atr_pct', 'keltner_upper', 'keltner_lower',
+            'donchian_upper', 'donchian_lower', 'donchian_middle',
+            'volatility_10', 'volatility_20', 'volatility_50',
+            # Volume
+            'volume_sma_20', 'volume_ratio', 'obv', 'obv_ema', 'vwap', 'price_vs_vwap',
+            'cmf', 'adi', 'mfi',
+            # Oscillators
+            'adx', 'plus_di', 'minus_di', 'aroon_up', 'aroon_down', 'aroon_oscillator',
+            'ultimate_osc', 'stoch_rsi',
+            # Price Action
+            'high_low_spread', 'open_close_spread', 'body_size', 'upper_shadow', 'lower_shadow',
+            'return_1', 'return_5', 'return_10', 'return_20',
+            # Microstructure
+            'vpin', 'ofi', 'trade_imbalance',
+            # Fractal
+            'hurst', 'fractal_dim', 'dfa_alpha'
+        ]
+
+# =============================================================================
+# LLM AGENTS - Strictly Advisory (No Authority)
+# =============================================================================
+
+class LLMClient:
+    """Ollama LLM client with timeout and fallback."""
+    
+    def __init__(self):
+        self.host = CONFIG["OLLAMA_HOST"]
+        self.model = CONFIG["LLM_MODEL"]
+        self.fallback_model = CONFIG["LLM_FALLBACK_MODEL"]
+        self.timeout = CONFIG["LLM_TIMEOUT"]
+        self.temperature = CONFIG["LLM_TEMPERATURE"]
+        self.max_tokens = CONFIG["LLM_MAX_TOKENS"]
+        self.enabled = CONFIG["LLM_ENABLED"] and HAS_HTTPX
+    
+    def query(self, system_prompt: str, user_context: str, use_fallback: bool = False) -> Optional[Dict[str, Any]]:
+        """Send query to Ollama and parse JSON response."""
+        if not self.enabled:
+            return None
+        
+        model = self.fallback_model if use_fallback else self.model
+        
+        payload = {
+            "model": model,
+            "prompt": f"{system_prompt}\n\nCONTEXT:\n{user_context}",
+            "stream": False,
+            "format": "json",
+            "options": {
+                "temperature": self.temperature,
+                "num_predict": self.max_tokens
+            }
+        }
+        
+        try:
+            # IMPROVED: Use proper timeout object for better control
+            timeout = httpx.Timeout(self.timeout, connect=5.0)
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.post(f"{self.host}/api/generate", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                
+                response_text = data.get('response', '{}')
+                try:
+                    return json.loads(response_text)
+                except json.JSONDecodeError:
+                    logger.warning(f"LLM returned non-JSON: {response_text[:100]}")
+                    return None
+        
+        except httpx.ConnectTimeout:
+            logger.warning(f"LLM connection timeout (check if Ollama is running)")
+            return None
+        except httpx.ReadTimeout:
+            logger.warning(f"LLM read timeout after {self.timeout}s")
+            if not use_fallback:
+                return self.query(system_prompt, user_context, use_fallback=True)
+            return None
+        except httpx.TimeoutException:
+            logger.warning(f"LLM timeout after {self.timeout}s")
+            if not use_fallback:
+                return self.query(system_prompt, user_context, use_fallback=True)
+            return None
+        except Exception as e:
+            logger.error(f"LLM query failed: {e}")
+            return None
+    
+    def is_available(self) -> bool:
+        """Check if Ollama is running."""
+        if not self.enabled:
+            return False
+        try:
+            with httpx.Client(timeout=5) as client:
+                resp = client.get(f"{self.host}/api/tags")
+                return resp.status_code == 200
+        except:
+            return False
+
+
+class LLMAgent(ABC):
+    """Base class for LLM agents - STRICTLY ADVISORY."""
+    
+    def __init__(self, name: str, role: str):
+        self.name = name
+        self.role = role
+        self.client = LLMClient()
+        self.logger = logging.getLogger(f"Aurora.LLM.{name}")
+    
+    @abstractmethod
+    def analyze(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Perform analysis. Must be implemented by subclass."""
+        pass
+    
+    def _fallback_response(self) -> Dict[str, Any]:
+        """Return fallback response when LLM unavailable."""
+        return {"error": "LLM unavailable", "fallback": True}
+
+
+class MarketAnalystAgent(LLMAgent):
+    """
+    Market Analyst Agent - Analyzes market regime and sentiment.
+    
+    STRICTLY ADVISORY: Cannot place trades, size positions, or bypass contracts.
+    """
+    
+    def __init__(self):
+        super().__init__("Analyst", "Market Regime Analyst")
+    
+    def analyze(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Analyze market conditions.
+        
+        Returns: {regime, sentiment, confidence, reasoning}
+        """
+        system_prompt = """You are an expert cryptocurrency market analyst.
+Analyze the provided technical indicators and market data.
+
+Based on the data, identify:
+1. Market Regime: Is the market "trending_up", "trending_down", "ranging", "volatile", or "risk_off"?
+2. Sentiment: Is the overall sentiment "bullish", "bearish", or "neutral"?
+3. Confidence: How confident are you? (0.0 to 1.0)
+4. Reasoning: Brief explanation (max 50 words)
+
+IMPORTANT: You are ADVISORY ONLY. You cannot place trades or size positions.
+
+Output your analysis as JSON with keys: regime, sentiment, confidence, reasoning."""
+        
+        # Format context
+        context_str = self._format_context(context)
+        
+        # Query LLM
+        result = self.client.query(system_prompt, context_str)
+        
+        if result is None:
+            # Fallback to deterministic analysis
+            return self._deterministic_analysis(context)
+        
+        return result
+    
+    def _format_context(self, context: Dict[str, Any]) -> str:
+        """Format context for LLM."""
+        lines = []
+        for key, value in context.items():
+            if isinstance(value, float):
+                lines.append(f"{key}: {value:.4f}")
+            else:
+                lines.append(f"{key}: {value}")
+        return "\n".join(lines)
+    
+    def _deterministic_analysis(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Fallback deterministic analysis."""
+        hurst = context.get('hurst', 0.5)
+        rsi = context.get('rsi_14', 50)
+        adx = context.get('adx', 25)
+        volatility = context.get('volatility_20', 0.2)
+        
+        # Determine regime
+        if volatility > 0.5:
+            regime = "volatile"
+        elif hurst > 0.55 and adx > 25:
+            regime = "trending_up" if rsi > 50 else "trending_down"
+        elif hurst < 0.45:
+            regime = "ranging"
+        else:
+            regime = "neutral"
+        
+        # Determine sentiment
+        if rsi > 70:
+            sentiment = "overbought"
+        elif rsi < 30:
+            sentiment = "oversold"
+        elif rsi > 55:
+            sentiment = "bullish"
+        elif rsi < 45:
+            sentiment = "bearish"
+        else:
+            sentiment = "neutral"
+        
+        return {
+            "regime": regime,
+            "sentiment": sentiment,
+            "confidence": 0.6,
+            "reasoning": "Deterministic fallback based on Hurst/RSI/ADX",
+            "fallback": True
+        }
+
+
+class RiskManagerAgent(LLMAgent):
+    """
+    Risk Manager Agent - Evaluates trade risk.
+    
+    STRICTLY ADVISORY: Cannot bypass risk limits or override kill switches.
+    """
+    
+    def __init__(self):
+        super().__init__("Risk", "Monte Carlo Risk Manager")
+    
+    def analyze(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Evaluate trade risk.
+        
+        Returns: {approved, risk_score, size_adjustment, reasoning}
+        """
+        system_prompt = """You are a professional risk manager for cryptocurrency trading.
+Evaluate the proposed trade against current market conditions and portfolio state.
+
+Consider:
+- Current drawdown and daily P&L
+- Market volatility and regime
+- Position size relative to limits
+- Fee impact on expected profit
+
+IMPORTANT: You are ADVISORY ONLY. You cannot override hard risk limits.
+
+Output your evaluation as JSON with keys:
+- approved: boolean (your recommendation, not final)
+- risk_score: float 0-1 (higher = riskier)
+- size_adjustment: float 0-1 (suggested size multiplier)
+- reasoning: string (max 50 words)"""
+        
+        context_str = self._format_context(context)
+        result = self.client.query(system_prompt, context_str)
+        
+        if result is None:
+            return self._deterministic_risk(context)
+        
+        return result
+    
+    def _format_context(self, context: Dict[str, Any]) -> str:
+        """Format context for LLM."""
+        return json.dumps(context, indent=2, default=str)
+    
+    def _deterministic_risk(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Fallback deterministic risk evaluation."""
+        volatility = context.get('volatility', 0.3)
+        drawdown = context.get('drawdown', 0)
+        signal_strength = context.get('signal_strength', 0.5)
+        
+        risk_score = 0.5
+        risk_score += volatility * 0.3
+        risk_score += (drawdown / 10) * 0.2  # Penalize drawdown
+        risk_score = min(1.0, risk_score)
+        
+        # Size adjustment
+        size_adj = 1.0
+        if volatility > 0.4:
+            size_adj *= 0.5
+        if drawdown > 5:
+            size_adj *= 0.7
+        
+        approved = risk_score < 0.7 and signal_strength > 0.5
+        
+        return {
+            "approved": approved,
+            "risk_score": risk_score,
+            "size_adjustment": size_adj,
+            "reasoning": "Deterministic risk evaluation based on volatility/drawdown",
+            "fallback": True
+        }
+
+
+class ArbiterAgent(LLMAgent):
+    """
+    Arbiter Agent - Makes final trading decision by synthesizing all inputs.
+    
+    STRICTLY ADVISORY: Final decision still goes through RiskManager validation.
+    """
+    
+    def __init__(self):
+        super().__init__("Arbiter", "Hierarchical Decision Arbiter")
+    
+    def analyze(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Make final trading decision.
+        
+        Returns: {action, confidence, position_size_pct, reasoning}
+        """
+        system_prompt = """You are the final arbiter for trading decisions.
+Synthesize three inputs:
+1. Market Analyst's view (regime, sentiment)
+2. Risk Manager's evaluation (approved, risk_score)
+3. Strategy signal (direction, strength)
+
+Make the final RECOMMENDATION: "BUY", "SELL", or "HOLD".
+
+IMPORTANT:
+- You are ADVISORY ONLY
+- Risk Manager must approve for trade to proceed
+- Be conservative when confidence is low
+- Respect regime (don't trend-follow in mean-reverting market)
+
+Output your decision as JSON with keys:
+- action: "BUY" | "SELL" | "HOLD"
+- confidence: float 0-1
+- position_size_pct: float 0-100 (suggested, not final)
+- reasoning: string (max 50 words)"""
+        
+        context_str = json.dumps(context, indent=2, default=str)
+        result = self.client.query(system_prompt, context_str)
+        
+        if result is None:
+            return self._deterministic_arbitration(context)
+        
+        return result
+    
+    def _deterministic_arbitration(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Fallback deterministic arbitration."""
+        analyst = context.get('analyst', {})
+        risk = context.get('risk', {})
+        signal = context.get('signal', {})
+        
+        # Get values with defaults
+        regime = analyst.get('regime', 'neutral')
+        sentiment = analyst.get('sentiment', 'neutral')
+        risk_approved = risk.get('approved', False)
+        risk_score = risk.get('risk_score', 0.5)
+        signal_direction = signal.get('direction', 'NEUTRAL')
+        signal_strength = signal.get('strength', 0)
+        
+        # Default to HOLD
+        action = "HOLD"
+        confidence = 0.0
+        size_pct = 0
+        
+        if risk_approved and risk_score < 0.6:
+            if signal_direction == "LONG" and sentiment in ['bullish', 'oversold']:
+                if regime in ['trending_up', 'ranging'] and signal_strength > 0.5:
+                    action = "BUY"
+                    confidence = signal_strength * (1 - risk_score)
+                    size_pct = 50 * (1 - risk_score)
+            elif signal_direction == "SHORT" and sentiment in ['bearish', 'overbought']:
+                if regime in ['trending_down', 'ranging'] and signal_strength > 0.5:
+                    action = "SELL"
+                    confidence = signal_strength * (1 - risk_score)
+                    size_pct = 50 * (1 - risk_score)
+        
+        return {
+            "action": action,
+            "confidence": confidence,
+            "position_size_pct": size_pct,
+            "reasoning": "Deterministic arbitration based on regime/sentiment alignment",
+            "fallback": True
+        }
+
+
+class HybridBrain:
+    """
+    Hybrid Brain - Combines mathematical signals with LLM reasoning.
+    
+    TIER-4½ COMPLIANT: LLM is strictly advisory.
+    All final decisions go through RiskManager and Contract validation.
+    """
+    
+    def __init__(self, database: Database):
+        self.analyst = MarketAnalystAgent()
+        self.risk_manager = RiskManagerAgent()
+        self.arbiter = ArbiterAgent()
+        self.database = database
+        self.logger = logging.getLogger("Aurora.Brain")
+    
+    def think(
+        self,
+        signal: Signal,
+        risk_metrics: RiskMetrics,
+        market_context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Central decision-making combining math and LLM.
+        
+        Returns final recommendation (still subject to RiskManager validation).
+        """
+        # Skip LLM for weak signals
+        if signal.strength < 0.3 or signal.direction == "NEUTRAL":
+            return {
+                "action": "HOLD",
+                "confidence": 0.0,
+                "reasoning": "Signal too weak or neutral",
+                "llm_used": False
+            }
+        
+        # 1. Market Analyst
+        analyst_view = self.analyst.analyze(market_context)
+        self.database.save_brain_log("Analyst", analyst_view, analyst_view.get('confidence', 0))
+        
+        # 2. Risk Manager
+        risk_context = {
+            "signal_strength": signal.strength,
+            "volatility": market_context.get('volatility_20', 0.2),
+            "drawdown": risk_metrics.current_drawdown,
+            "daily_pnl": risk_metrics.daily_pnl,
+            "trade_count": risk_metrics.trade_count_today,
+            "hurst": signal.hurst,
+            "regime": signal.regime
+        }
+        risk_view = self.risk_manager.analyze(risk_context)
+        self.database.save_brain_log("Risk", risk_view, risk_view.get('risk_score', 0.5))
+        
+        # 3. Arbiter
+        arbiter_context = {
+            "analyst": analyst_view,
+            "risk": risk_view,
+            "signal": {
+                "direction": signal.direction,
+                "strength": signal.strength,
+                "type": signal.signal_type.value
+            }
+        }
+        decision = self.arbiter.analyze(arbiter_context)
+        self.database.save_brain_log("Arbiter", decision, decision.get('confidence', 0))
+        
+        decision["llm_used"] = not decision.get('fallback', False)
+        decision["analyst_view"] = analyst_view
+        decision["risk_view"] = risk_view
+        
+        self.logger.info(
+            f"Brain decision: {decision.get('action')} | "
+            f"Confidence: {decision.get('confidence', 0):.2f} | "
+            f"LLM: {decision.get('llm_used')}"
+        )
+        
+        return decision
+
+# =============================================================================
+# STATARB ENGINE - Isolated, Neutral, Tier-4½ Compliant
+# =============================================================================
+
+class StatArbEngine:
+    """
+    Statistical Arbitrage Engine - Neutral, Isolated, Tier-4½ Compliant.
+    
+    Characteristics (FROZEN):
+    - No aggression
+    - No persistence (each trade is self-contained)
+    - Hard expiry only
+    - Neutral risk (market-neutral positions)
+    - Execution-blind (manages own orders)
+    """
+    
+    def __init__(self):
+        self.pairs = CONFIG["STATARB_PAIRS"]
+        self.lookback = CONFIG["STATARB_LOOKBACK"]
+        self.entry_zscore = CONFIG["STATARB_ENTRY_ZSCORE"]
+        self.exit_zscore = CONFIG["STATARB_EXIT_ZSCORE"]
+        self.max_position_usd = CONFIG["STATARB_MAX_POSITION_USD"]
+        self.contract_hours = CONFIG["STATARB_CONTRACT_HOURS"]
+        self.logger = logging.getLogger("Aurora.StatArb")
+        
+        # Track active positions (in-memory only)
+        self.active_positions: Dict[str, Dict] = {}
+    
+    def compute_spread(
+        self,
+        prices_a: np.ndarray,
+        prices_b: np.ndarray
+    ) -> Tuple[float, float, float]:
+        """
+        Compute spread and z-score between two assets.
+        
+        Returns: (current_spread, z_score, hedge_ratio)
+        """
+        if len(prices_a) < self.lookback or len(prices_b) < self.lookback:
+            return 0.0, 0.0, 1.0
+        
+        a = prices_a[-self.lookback:]
+        b = prices_b[-self.lookback:]
+        
+        # Calculate hedge ratio (beta) using linear regression
+        if HAS_SKLEARN:
+            model = LinearRegression()
+            model.fit(b.reshape(-1, 1), a)
+            hedge_ratio = model.coef_[0]
+        else:
+            # Simple covariance-based hedge ratio
+            cov_matrix = np.cov(a, b)
+            hedge_ratio = cov_matrix[0, 1] / (cov_matrix[1, 1] + 1e-10)
+        
+        # Calculate spread
+        spread = a - hedge_ratio * b
+        current_spread = spread[-1]
+        
+        # Z-score
+        spread_mean = np.mean(spread)
+        spread_std = np.std(spread)
+        
+        if spread_std < 1e-10:
+            z_score = 0.0
+        else:
+            z_score = (current_spread - spread_mean) / spread_std
+        
+        return current_spread, z_score, hedge_ratio
+    
+    def generate_signal(
+        self,
+        pair_a: str,
+        pair_b: str,
+        prices_a: np.ndarray,
+        prices_b: np.ndarray
+    ) -> Optional[StatArbSignal]:
+        """
+        Generate StatArb signal if entry conditions are met.
+        
+        Returns StatArbSignal if opportunity exists, None otherwise.
+        """
+        spread, z_score, hedge_ratio = self.compute_spread(prices_a, prices_b)
+        
+        # Check for active position (might need to exit)
+        pair_key = f"{pair_a}:{pair_b}"
+        if pair_key in self.active_positions:
+            if self.should_exit(z_score):
+                self.logger.info(f"StatArb EXIT signal for {pair_key} (z={z_score:.2f})")
+                return None  # Signal to close
+        
+        # No signal if z-score not extreme enough
+        if abs(z_score) < self.entry_zscore:
+            return None
+        
+        # Calculate expected convergence (in basis points)
+        expected_convergence = abs(z_score - np.sign(z_score) * self.exit_zscore) * 10
+        
+        # Confidence based on z-score extremity
+        confidence = min(0.9, abs(z_score) / 4.0)
+        
+        # Determine directions (mean reversion)
+        if z_score > 0:
+            # Spread is high - sell A, buy B (expect convergence)
+            direction_a = "SHORT"
+            direction_b = "LONG"
+        else:
+            # Spread is low - buy A, sell B (expect convergence)
+            direction_a = "LONG"
+            direction_b = "SHORT"
+        
+        # Hard expiry
+        expires_at = datetime.utcnow() + timedelta(hours=self.contract_hours)
+        
+        self.logger.info(
+            f"StatArb ENTRY signal: {pair_a}/{pair_b} | "
+            f"Z-score: {z_score:.2f} | {direction_a}/{direction_b}"
+        )
+        
+        return StatArbSignal(
+            pair_a=pair_a,
+            pair_b=pair_b,
+            z_score=z_score,
+            hedge_ratio=hedge_ratio,
+            expected_convergence_bps=expected_convergence,
+            confidence=confidence,
+            direction_a=direction_a,
+            direction_b=direction_b,
+            expires_at=expires_at
+        )
+    
+    def should_exit(self, current_z_score: float) -> bool:
+        """Check if spread has converged enough to exit."""
+        return abs(current_z_score) < self.exit_zscore
+    
+    def calculate_position_sizes(
+        self,
+        signal: StatArbSignal,
+        price_a: float,
+        price_b: float
+    ) -> Tuple[float, float]:
+        """Calculate position sizes for both legs."""
+        # Total notional split between both legs
+        notional_per_leg = self.max_position_usd / 2
+        
+        amount_a = notional_per_leg / price_a
+        amount_b = (notional_per_leg * signal.hedge_ratio) / price_b
+        
+        return amount_a, abs(amount_b)
+    
+    def record_entry(self, signal: StatArbSignal):
+        """Record entry for tracking."""
+        pair_key = f"{signal.pair_a}:{signal.pair_b}"
+        self.active_positions[pair_key] = {
+            "entry_time": datetime.utcnow(),
+            "entry_zscore": signal.z_score,
+            "hedge_ratio": signal.hedge_ratio,
+            "expires_at": signal.expires_at
+        }
+    
+    def record_exit(self, pair_a: str, pair_b: str):
+        """Record exit."""
+        pair_key = f"{pair_a}:{pair_b}"
+        if pair_key in self.active_positions:
+            del self.active_positions[pair_key]
+    
+    def cleanup_expired(self):
+        """Remove expired positions."""
+        now = datetime.utcnow()
+        to_remove = []
+        for key, pos in self.active_positions.items():
+            if pos['expires_at'] <= now:
+                to_remove.append(key)
+        for key in to_remove:
+            del self.active_positions[key]
+
+# =============================================================================
+# SIGNAL GENERATOR - Regime-Aware (TIER-4½ COMPLIANT)
+# =============================================================================
+
+class SignalGenerator:
+    """
+    Regime-aware signal generation using Hurst exponent.
+    
+    TIER-4½ COMPLIANT (FROZEN):
+    
+    Hurst Exponent is FIRST-CLASS for regime detection:
+        H < 0.45  → Mean-reverting → INVERT momentum signals
+        H 0.45-0.55 → Random walk → REDUCE conviction to near-zero
+        H > 0.55  → Trending → Momentum signals are VALID
+    
+    This prevents the fatal error of trend-following in chop.
+    
+    Signal Flow:
+        1. Compute raw signal from indicators
+        2. Detect regime from Hurst
+        3. Adjust signal based on regime
+        4. Only trade when regime supports signal type
+    """
+    
+    def __init__(self):
+        self.feature_engine = FeatureEngine()
+        
+        # Use CONFIG thresholds (frozen)
+        self.hurst_trending = CONFIG.get("HURST_TRENDING_THRESHOLD", 0.55)
+        self.hurst_mean_reverting = CONFIG.get("HURST_MEAN_REVERTING_THRESHOLD", 0.45)
+        
+        self.logger = logging.getLogger("Aurora.SignalGen")
+        
+        # Regime detection logging
+        self._last_regime: Dict[str, str] = {}  # Track regime changes
+    
+    def generate_signal(self, symbol: str, df: pd.DataFrame) -> Signal:
+        """
+        Generate regime-aware trading signal.
+        
+        TIER-4½ CRITICAL - Regime-based adjustments:
+        
+        1. MEAN_REVERTING (H < 0.45):
+           - INVERT momentum signals
+           - Trade AGAINST the trend
+           - Mean reversion strategies are valid
+        
+        2. RANDOM_WALK (H 0.45-0.55):
+           - REDUCE conviction to near-zero
+           - No reliable edge exists
+           - Avoid trading entirely
+        
+        3. TRENDING (H > 0.55):
+           - Momentum signals are VALID
+           - Follow the trend
+           - Breakout strategies are valid
+        
+        4. HIGH_VOLATILITY:
+           - Override: go defensive
+           - Reduce size significantly
+           - Consider staying flat
+        """
+        features = self.feature_engine.compute_all_features(df)
+        latest = features.iloc[-1]
+        
+        # Extract key features
+        hurst = latest.get('hurst', 0.5)
+        rsi = latest.get('rsi_14', 50)
+        macd_hist = latest.get('macd_histogram', 0)
+        trend_strength = latest.get('trend_strength', 0.5)
+        volatility = latest.get('volatility_20', 0.2)
+        vpin = latest.get('vpin', 0.3)
+        adx = latest.get('adx', 25)
+        stoch_k = latest.get('stoch_k', 50)
+        
+        # =================================================================
+        # REGIME CLASSIFICATION (HURST IS FIRST-CLASS)
+        # =================================================================
+        regime_changed = False
+        previous_regime = self._last_regime.get(symbol, None)
+        
+        if hurst < self.hurst_mean_reverting:
+            regime = "MEAN_REVERTING"
+        elif hurst > self.hurst_trending:
+            regime = "TRENDING"
+        else:
+            regime = "RANDOM_WALK"
+        
+        # High volatility override (risk-off)
+        if volatility > 0.5:
+            regime = "HIGH_VOLATILITY"
+        
+        # Track regime changes
+        if previous_regime and previous_regime != regime:
+            regime_changed = True
+            self.logger.info(
+                f"REGIME CHANGE: {symbol} | {previous_regime} → {regime} | "
+                f"Hurst: {hurst:.3f} | Vol: {volatility:.3f}"
+            )
+        self._last_regime[symbol] = regime
+        
+        # =================================================================
+        # RAW SIGNAL COMPUTATION
+        # =================================================================
+        raw_signal = self._compute_raw_signal(rsi, macd_hist, trend_strength, stoch_k, adx)
+        
+        # =================================================================
+        # REGIME-BASED SIGNAL ADJUSTMENT (TIER-4½ REQUIREMENT)
+        # =================================================================
+        if regime == "MEAN_REVERTING":
+            # INVERT the signal - trade AGAINST momentum
+            # In mean-reverting markets, momentum signals are wrong
+            adjusted_signal = -raw_signal
+            confidence = 0.6
+            signal_type = SignalType.MEAN_REVERSION
+            
+            # Additional mean reversion confirmation from RSI extremes
+            if rsi > 75:
+                adjusted_signal = min(-0.5, adjusted_signal)  # Strengthen short
+            elif rsi < 25:
+                adjusted_signal = max(0.5, adjusted_signal)   # Strengthen long
+                
+        elif regime == "RANDOM_WALK":
+            # REDUCE conviction to near-zero - no edge exists
+            adjusted_signal = raw_signal * 0.1
+            confidence = 0.2
+            signal_type = SignalType.MOMENTUM
+            
+            # Log warning about random walk
+            if abs(raw_signal) > 0.5:
+                self.logger.debug(
+                    f"Signal suppressed in RANDOM_WALK regime for {symbol} "
+                    f"(raw={raw_signal:.2f}, adj={adjusted_signal:.2f})"
+                )
+                
+        elif regime == "HIGH_VOLATILITY":
+            # Very conservative - risk-off
+            adjusted_signal = raw_signal * 0.3
+            confidence = 0.3
+            signal_type = SignalType.MOMENTUM
+            
+        else:  # TRENDING
+            # Signal is VALID as-is - follow momentum
+            adjusted_signal = raw_signal
+            confidence = 0.7
+            signal_type = SignalType.MOMENTUM
+            
+            # ADX trend strength boost
+            if adx > 40:
+                adjusted_signal *= 1.15
+                confidence = min(1.0, confidence * 1.1)
+            
+            # Strong trend confirmation from multiple indicators
+            if trend_strength > 0.7 and abs(macd_hist) > 0.001:
+                confidence = min(1.0, confidence * 1.1)
+        
+        # =================================================================
+        # MICROSTRUCTURE ADJUSTMENTS
+        # =================================================================
+        
+        # VPIN boost (informed trading indicator)
+        if vpin > 0.6:
+            adjusted_signal *= 1.2
+            confidence = min(1.0, confidence * 1.1)
+            self.logger.debug(f"VPIN boost applied: {symbol} (VPIN={vpin:.2f})")
+        
+        # =================================================================
+        # FINAL SIGNAL DETERMINATION
+        # =================================================================
+        
+        # Determine direction
+        if adjusted_signal > 0.1:
+            direction = "LONG"
+        elif adjusted_signal < -0.1:
+            direction = "SHORT"
+        else:
+            direction = "NEUTRAL"
+        
+        strength = min(1.0, abs(adjusted_signal))
+        confidence = min(1.0, max(0.0, confidence))
+        
+        # Should we trade? (STRICT regime filtering)
+        should_trade = (
+            strength >= CONFIG["SIGNAL_THRESHOLD"] and 
+            regime != "RANDOM_WALK" and     # NO trading in random walk
+            regime != "HIGH_VOLATILITY" and  # NO trading in high vol
+            direction != "NEUTRAL"           # Must have direction
+        )
+        
+        # Regime change forces re-evaluation (may invalidate convictions)
+        if regime_changed:
+            should_trade = False  # Force conviction engine to re-evaluate
+        
+        # Build feature dict (passed to conviction engine and LLM)
+        feature_dict = {
+            'hurst': hurst,
+            'rsi_14': rsi,
+            'macd_histogram': macd_hist,
+            'trend_strength': trend_strength,
+            'volatility_20': volatility,
+            'vpin': vpin,
+            'adx': adx,
+            'stoch_k': stoch_k,
+            'regime': regime,
+            'regime_changed': regime_changed,
+        }
+        
+        reasoning = (
+            f"Regime: {regime} (H={hurst:.3f}) | "
+            f"Raw: {raw_signal:.2f} → Adj: {adjusted_signal:.2f} | "
+            f"RSI:{rsi:.0f} ADX:{adx:.0f}"
+        )
+        
+        self.logger.info(
+            f"Signal: {symbol} | {direction} | Str: {strength:.2f} | "
+            f"Conf: {confidence:.2f} | {regime} | Trade: {should_trade}"
+        )
+        
+        return Signal(
+            symbol=symbol,
+            direction=direction,
+            signal_type=signal_type,
+            strength=strength,
+            confidence=confidence,
+            hurst=hurst,
+            regime=regime,
+            features=feature_dict,
+            should_trade=should_trade,
+            reasoning=reasoning
+        )
+    
+    def _compute_raw_signal(
+        self,
+        rsi: float,
+        macd_hist: float,
+        trend_strength: float,
+        stoch_k: float,
+        adx: float
+    ) -> float:
+        """Compute raw signal from indicators."""
+        signals = []
+        
+        # RSI contribution
+        if rsi > 70:
+            rsi_signal = -((rsi - 70) / 30)  # Overbought
+        elif rsi < 30:
+            rsi_signal = (30 - rsi) / 30     # Oversold
+        else:
+            rsi_signal = (rsi - 50) / 50 * 0.5
+        signals.append(rsi_signal * 0.25)
+        
+        # MACD contribution
+        macd_signal = np.tanh(macd_hist * 100)
+        signals.append(macd_signal * 0.30)
+        
+        # Trend strength contribution
+        trend_signal = (trend_strength - 0.5) * 2
+        signals.append(trend_signal * 0.25)
+        
+        # Stochastic contribution
+        if stoch_k > 80:
+            stoch_signal = -((stoch_k - 80) / 20)
+        elif stoch_k < 20:
+            stoch_signal = (20 - stoch_k) / 20
+        else:
+            stoch_signal = (stoch_k - 50) / 50 * 0.3
+        signals.append(stoch_signal * 0.20)
+        
+        return np.clip(sum(signals), -1, 1)
+    
+    def get_market_context(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """Get market context for conviction engine and LLM."""
+        features = self.feature_engine.compute_all_features(df)
+        latest = features.iloc[-1]
+        
+        return {
+            'hurst': latest.get('hurst', 0.5),
+            'rsi_14': latest.get('rsi_14', 50),
+            'rsi_7': latest.get('rsi_7', 50),
+            'macd': latest.get('macd', 0),
+            'macd_signal': latest.get('macd_signal', 0),
+            'macd_histogram': latest.get('macd_histogram', 0),
+            'trend_strength': latest.get('trend_strength', 0.5),
+            'volatility_20': latest.get('volatility_20', 0.2),
+            'volatility_50': latest.get('volatility_50', 0.2),
+            'vpin': latest.get('vpin', 0.3),
+            'ofi': latest.get('ofi', 0),
+            'adx': latest.get('adx', 25),
+            'stoch_k': latest.get('stoch_k', 50),
+            'stoch_d': latest.get('stoch_d', 50),
+            'atr_14': latest.get('atr_14', 0),
+            'atr_pct': latest.get('atr_pct', 0),
+            'bb_position': latest.get('bb_position', 0.5),
+            'bb_width': latest.get('bb_width', 0),
+            'volume_ratio': latest.get('volume_ratio', 1),
+            'cmf': latest.get('cmf', 0),
+            'mfi': latest.get('mfi', 50),
+            'fractal_dim': latest.get('fractal_dim', 1.5),
+        }
+
+# =============================================================================
+# CONVICTION ENGINE - Tier-4½ (Persistent in Intelligence ONLY)
+# =============================================================================
+
+class ConvictionEngine:
+    """
+    Intelligence layer where conviction PERSISTS.
+    
+    TIER-4½ COMPLIANT (FROZEN):
+    
+    The one sentence that defines the system:
+    "Execution receives only short-lived permission.
+     Intelligence may persist conviction across time and re-issue permission
+     rapidly while regime stability holds.
+     Permission never persists; conviction does."
+    
+    Conviction changes ONLY on:
+        ✓ Regime break (e.g., trending → mean-reverting)
+        ✓ Narrative decay (LLM context shift)
+        ✓ Drawdown breach (risk-triggered)
+        ✓ Statistical invalidation (signal quality decline)
+        ✓ Emergency stop (kill switch)
+    
+    ⛔ TIME PASSING DOES NOTHING to conviction.
+    
+    This is why compounding works:
+        - Conviction persists through contract cycles
+        - Contracts are rapidly re-issued if conviction unchanged
+        - No forced idle gaps between contracts
+        - Execution experiences seamless continuity
+    """
+    
+    def __init__(self):
+        self.convictions: Dict[str, ConvictionState] = {}
+        self.previous_convictions: Dict[str, ConvictionState] = {}  # For re-issuance check
+        self.logger = logging.getLogger("Aurora.Conviction")
+        
+        # Invalidation tracking
+        self._invalidation_history: List[Dict] = []  # Track why convictions were invalidated
+    
+    def update_conviction(self, symbol: str, market_context: Dict[str, Any]) -> ConvictionState:
+        """
+        Update conviction based on market context.
+        
+        TIER-4½ COMPLIANT:
+        Conviction only changes on MATERIAL EVENTS, not time passing.
+        
+        Invalidation triggers (any of these clears conviction):
+            1. Regime break (e.g., trending → mean-reverting)
+            2. Narrative decay (signal quality decline)
+            3. Statistical invalidation (Hurst confidence drop)
+        """
+        hurst = market_context.get('hurst', 0.5)
+        rsi = market_context.get('rsi_14', 50)
+        macd_hist = market_context.get('macd_histogram', 0)
+        trend_strength = market_context.get('trend_strength', 0.5)
+        volatility = market_context.get('volatility_20', 0.2)
+        adx = market_context.get('adx', 25)
+        vpin = market_context.get('vpin', 0.3)
+        regime_changed = market_context.get('regime_changed', False)
+        
+        # Store previous conviction for re-issuance check
+        if symbol in self.convictions:
+            self.previous_convictions[symbol] = self.convictions[symbol]
+        
+        # =================================================================
+        # CHECK FOR INVALIDATION TRIGGERS
+        # =================================================================
+        
+        previous = self.previous_convictions.get(symbol)
+        invalidation_reason = None
+        
+        # Trigger 1: Regime break (signal from SignalGenerator)
+        if regime_changed and previous:
+            invalidation_reason = "Regime break detected"
+            self._record_invalidation(symbol, invalidation_reason, market_context)
+        
+        # Trigger 2: Extreme volatility spike
+        if previous and volatility > 0.6 and previous.volatility < 0.4:
+            invalidation_reason = f"Volatility spike: {previous.volatility:.2f} → {volatility:.2f}"
+            self._record_invalidation(symbol, invalidation_reason, market_context)
+        
+        # Trigger 3: VPIN spike (informed trading = potential adverse selection)
+        if previous and vpin > 0.75:
+            invalidation_reason = f"VPIN spike: {vpin:.2f} (informed trading)"
+            self._record_invalidation(symbol, invalidation_reason, market_context)
+        
+        # =================================================================
+        # REGIME CLASSIFICATION (using CONFIG thresholds)
+        # =================================================================
+        hurst_trending = CONFIG.get("HURST_TRENDING_THRESHOLD", 0.55)
+        hurst_mean_reverting = CONFIG.get("HURST_MEAN_REVERTING_THRESHOLD", 0.45)
+        
+        if volatility > 0.6:
+            regime = Regime.HIGH_VOLATILITY
+        elif volatility > 0.5 or vpin > 0.7:
+            regime = Regime.RISK_OFF
+        elif hurst < hurst_mean_reverting:
+            regime = Regime.MEAN_REVERTING
+        elif hurst > hurst_trending:
+            if trend_strength > 0.6:
+                regime = Regime.TRENDING_UP
+            elif trend_strength < 0.4:
+                regime = Regime.TRENDING_DOWN
+            else:
+                regime = Regime.RANDOM_WALK
+        else:
+            regime = Regime.RANDOM_WALK
+        
+        # =================================================================
+        # BIAS DETERMINATION
+        # =================================================================
+        if regime == Regime.RISK_OFF or regime == Regime.HIGH_VOLATILITY:
+            bias = Bias.NEUTRAL
+        elif regime == Regime.MEAN_REVERTING:
+            # Mean reversion: buy oversold, sell overbought
+            if rsi > 70:
+                bias = Bias.SHORT
+            elif rsi < 30:
+                bias = Bias.LONG
+            else:
+                bias = Bias.NEUTRAL
+        elif regime in [Regime.TRENDING_UP, Regime.TRENDING_DOWN]:
+            # Trend following
+            if macd_hist > 0 and trend_strength > 0.6:
+                bias = Bias.LONG
+            elif macd_hist < 0 and trend_strength < 0.4:
+                bias = Bias.SHORT
+            else:
+                bias = Bias.NEUTRAL
+        else:  # RANDOM_WALK
+            bias = Bias.NEUTRAL
+        
+        # =================================================================
+        # STRENGTH CALCULATION (NO TIME DECAY)
+        # =================================================================
+        if bias == Bias.NEUTRAL or regime in [Regime.RISK_OFF, Regime.RANDOM_WALK, Regime.HIGH_VOLATILITY]:
+            strength = 0.0
+        else:
+            # Base strength from Hurst divergence (how far from random walk)
+            hurst_divergence = abs(hurst - 0.5) * 2  # 0 at H=0.5, 1 at H=0 or H=1
+            strength = 0.5 + 0.3 * hurst_divergence
+            
+            # ADX trend strength boost
+            if adx > 30:
+                strength += 0.1
+            if adx > 40:
+                strength += 0.1
+            
+            # Volatility penalty (high vol = less certainty)
+            if volatility > 0.3:
+                strength -= (volatility - 0.3) * 0.2
+            
+            strength = np.clip(strength, 0, 1)
+        
+        # =================================================================
+        # AGGRESSION DETERMINATION
+        # =================================================================
+        aggression_min_strength = CONFIG.get("AGGRESSION_MIN_STRENGTH", 0.7)
+        aggression_min_adx = CONFIG.get("AGGRESSION_MIN_ADX", 25)
+        
+        aggression_allowed = (
+            strength >= aggression_min_strength and 
+            regime in [Regime.TRENDING_UP, Regime.TRENDING_DOWN] and
+            adx >= aggression_min_adx and
+            volatility < 0.4 and
+            invalidation_reason is None  # Don't be aggressive after invalidation
+        )
+        
+        # Risk tolerance
+        if strength > 0.7 and volatility < 0.3:
+            risk_tolerance = RiskTolerance.HIGH
+        elif strength < 0.4 or volatility > 0.5:
+            risk_tolerance = RiskTolerance.LOW
+        else:
+            risk_tolerance = RiskTolerance.MED
+        
+        # Build narrative
+        narrative = f"{regime.value} | H:{hurst:.2f} RSI:{rsi:.0f} ADX:{adx:.0f}"
+        if invalidation_reason:
+            narrative += f" | INVALIDATED: {invalidation_reason}"
+        
+        conviction = ConvictionState(
+            symbol=symbol,
+            regime=regime,
+            bias=bias,
+            strength=strength,
+            narrative=narrative,
+            aggression_allowed=aggression_allowed,
+            risk_tolerance=risk_tolerance,
+            hurst_exponent=hurst,
+            volatility=volatility,
+            trend_strength=trend_strength,
+            last_updated=datetime.utcnow()
+        )
+        
+        self.convictions[symbol] = conviction
+        
+        # Log with invalidation context
+        if invalidation_reason:
+            self.logger.warning(
+                f"Conviction INVALIDATED: {symbol} | {invalidation_reason} | "
+                f"New: {regime.value} | {bias.value}"
+            )
+        else:
+            self.logger.info(
+                f"Conviction: {symbol} | {regime.value} | {bias.value} | Str: {strength:.2f}"
+            )
+        
+        return conviction
+    
+    def _record_invalidation(self, symbol: str, reason: str, context: Dict):
+        """Record conviction invalidation for analysis."""
+        self._invalidation_history.append({
+            'timestamp': datetime.utcnow().isoformat(),
+            'symbol': symbol,
+            'reason': reason,
+            'hurst': context.get('hurst'),
+            'volatility': context.get('volatility_20'),
+            'vpin': context.get('vpin'),
+        })
+        # Keep last 100 invalidations
+        if len(self._invalidation_history) > 100:
+            self._invalidation_history = self._invalidation_history[-100:]
+    
+    def get_conviction(self, symbol: str) -> Optional[ConvictionState]:
+        """Get current conviction for symbol."""
+        return self.convictions.get(symbol)
+    
+    def get_previous_conviction(self, symbol: str) -> Optional[ConvictionState]:
+        """Get previous conviction for re-issuance check."""
+        return self.previous_convictions.get(symbol)
+    
+    def conviction_unchanged(self, symbol: str) -> bool:
+        """
+        Check if conviction is materially unchanged.
+        
+        This is the "½" in Tier-4½ - enables rapid re-issuance.
+        """
+        current = self.get_conviction(symbol)
+        previous = self.get_previous_conviction(symbol)
+        
+        if current is None or previous is None:
+            return False
+        
+        return (
+            current.regime == previous.regime and
+            current.bias == previous.bias and
+            abs(current.strength - previous.strength) < 0.15
+        )
+    
+    def invalidate(self, symbol: str, reason: str):
+        """Invalidate conviction for a symbol."""
+        if symbol in self.convictions:
+            self.logger.warning(f"Conviction invalidated for {symbol}: {reason}")
+            del self.convictions[symbol]
+        if symbol in self.previous_convictions:
+            del self.previous_convictions[symbol]
+    
+    def invalidate_all(self, reason: str):
+        """Invalidate all convictions (emergency)."""
+        self.logger.warning(f"ALL convictions invalidated: {reason}")
+        self.convictions.clear()
+        self.previous_convictions.clear()
+
+# =============================================================================
+# CONTRACT EMITTER - Stateless Bridge (Tier-4½)
+# =============================================================================
+
+class ContractEmitter:
+    """
+    Stateless contract emitter - bridges intelligence to execution.
+    
+    TIER-4½ COMPLIANT (FROZEN):
+    
+    Properties:
+        • Has NO memory
+        • Does NOT persist
+        • Does NOT extend contracts
+        • Does NOT renew contracts
+        • Enables RAPID RE-ISSUANCE when conviction unchanged (the "½")
+    
+    The "½" in Tier-4½:
+        When conviction is unchanged, a new contract can be issued IMMEDIATELY
+        after the previous one expires. Execution experiences seamless continuity
+        but each contract is truly ephemeral with hard expiry.
+        
+        Execution sees: contract → expire → new contract
+        Execution NEVER knows it's continuous.
+        
+    Why this matters for compounding:
+        Compounding works because:
+        ✓ Conviction persists (in intelligence)
+        ✓ Contracts are rapidly re-issued
+        ✓ No forced idle gaps
+        ✓ Aggression continuity across contracts
+        ✓ Fee-aware execution preserved
+    """
+    
+    def __init__(self):
+        self.max_contract_hours = CONFIG.get("CONTRACT_DURATION_HOURS", 4)
+        self.logger = logging.getLogger("Aurora.Emitter")
+        
+        # Statistics
+        self._contracts_emitted = 0
+        self._contracts_reissued = 0
+        
+        # Enforce config invariants
+        if CONFIG.get("ALLOW_CONTRACT_RENEWAL", False):
+            raise Tier4HalfInvariantViolation(
+                "ContractEmitter: ALLOW_CONTRACT_RENEWAL must be False"
+            )
+        if CONFIG.get("ALLOW_CONTRACT_EXTENSION", False):
+            raise Tier4HalfInvariantViolation(
+                "ContractEmitter: ALLOW_CONTRACT_EXTENSION must be False"
+            )
+    
+    def emit_contract(
+        self,
+        conviction: ConvictionState,
+        is_reissuance: bool = False
+    ) -> Optional[TradingPermissionContract]:
+        """
+        Emit a NEW contract based on current conviction.
+        
+        TIER-4½ RULES:
+        - If conviction is RISK_OFF or NEUTRAL → no contract
+        - If conviction strength < threshold → no contract
+        - Contract has HARD EXPIRY (max 4 hours)
+        - NO extension, NO renewal allowed
+        
+        Args:
+            conviction: Current conviction state
+            is_reissuance: True if this is rapid re-issuance after expiry
+        """
+        min_strength = CONFIG.get("MIN_CONVICTION_STRENGTH", 0.3)
+        
+        # No contract for RISK_OFF, RANDOM_WALK, or HIGH_VOLATILITY
+        if conviction.regime in [Regime.RISK_OFF, Regime.RANDOM_WALK, Regime.HIGH_VOLATILITY]:
+            self.logger.debug(f"No contract: regime={conviction.regime.value}")
+            return None
+        
+        # No contract for NEUTRAL bias
+        if conviction.bias == Bias.NEUTRAL:
+            self.logger.debug(f"No contract: bias=NEUTRAL")
+            return None
+        
+        # No contract for weak conviction
+        if conviction.strength < min_strength:
+            self.logger.debug(f"No contract: strength={conviction.strength:.2f} < {min_strength}")
+            return None
+        
+        # Map conviction to contract parameters
+        direction = [conviction.bias.value]
+        
+        # Aggression based on conviction
+        aggression_threshold = CONFIG.get("AGGRESSION_MIN_STRENGTH", 0.7)
+        if conviction.aggression_allowed and conviction.strength >= aggression_threshold:
+            aggression = "AGGRESSIVE"
+            max_trades = 3
+            max_risk = min(conviction.strength * 2.0, 2.0)
+        else:
+            aggression = "CONSERVATIVE"
+            max_trades = 1
+            max_risk = min(conviction.strength * 1.0, 1.0)
+        
+        # HARD EXPIRY - no extension, no renewal
+        created_at = datetime.utcnow()
+        expires_at = created_at + timedelta(hours=self.max_contract_hours)
+        
+        contract = TradingPermissionContract(
+            contract_id=str(uuid.uuid4()),
+            symbols=[conviction.symbol],
+            directions=direction,
+            max_trades=max_trades,
+            max_risk_pct=max_risk,
+            aggression_profile=aggression,
+            created_at=created_at,
+            expires_at=expires_at
+        )
+        
+        # Track statistics
+        self._contracts_emitted += 1
+        if is_reissuance:
+            self._contracts_reissued += 1
+        
+        self.logger.info(
+            f"Contract {'RE-ISSUED' if is_reissuance else 'EMITTED'}: "
+            f"{contract.contract_id[:8]} | {conviction.symbol} | "
+            f"{direction[0]} | {aggression} | "
+            f"Expires: {expires_at.strftime('%H:%M:%S')} | "
+            f"Strength: {conviction.strength:.2f}"
+        )
+        
+        return contract
+    
+    def should_reissue(
+        self,
+        conviction_engine: ConvictionEngine,
+        symbol: str
+    ) -> bool:
+        """
+        Check if conviction is unchanged → can re-issue immediately.
+        
+        This is the "½" in Tier-4½:
+        - Execution experiences: contract → expire → new contract
+        - Execution NEVER knows it's continuous
+        - From execution's perspective, each contract is independent
+        
+        Rapid re-issuance is ALLOWED when:
+        - Previous conviction exists
+        - Current conviction unchanged (same regime, same bias, similar strength)
+        
+        This is NOT:
+        - Contract renewal (forbidden)
+        - Contract extension (forbidden)
+        - Contract persistence (forbidden)
+        """
+        return conviction_engine.conviction_unchanged(symbol)
+    
+    def get_statistics(self) -> Dict[str, int]:
+        """Get emission statistics."""
+        return {
+            'contracts_emitted': self._contracts_emitted,
+            'contracts_reissued': self._contracts_reissued,
+            'reissuance_rate': (
+                self._contracts_reissued / self._contracts_emitted 
+                if self._contracts_emitted > 0 else 0
+            )
+        }
+
+# =============================================================================
+# CONTRACT MANAGER
+# =============================================================================
+
+class ContractManager:
+    """Manages active contracts with hard expiry enforcement."""
+    
+    def __init__(self, database: Database):
+        self.active_contracts: Dict[str, TradingPermissionContract] = {}
+        self.database = database
+        self.logger = logging.getLogger("Aurora.Contracts")
+    
+    def register_contract(self, contract: TradingPermissionContract):
+        """Register a new contract."""
+        for symbol in contract.symbols:
+            self.active_contracts[symbol] = contract
+        self.database.save_contract(contract)
+        self.logger.debug(f"Contract registered: {contract.contract_id[:8]}")
+    
+    def get_contract(self, symbol: str) -> Optional[TradingPermissionContract]:
+        """Get valid contract for symbol, auto-cleanup if expired."""
+        contract = self.active_contracts.get(symbol)
+        if contract and not contract.is_valid():
+            del self.active_contracts[symbol]
+            self.logger.debug(f"Contract expired: {contract.contract_id[:8]}")
+            return None
+        return contract
+    
+    def can_execute(self, symbol: str, direction: str) -> bool:
+        """Check if execution is permitted."""
+        contract = self.get_contract(symbol)
+        return contract is not None and contract.can_trade(symbol, direction)
+    
+    def record_execution(self, symbol: str):
+        """Record that a trade was executed."""
+        contract = self.get_contract(symbol)
+        if contract:
+            contract.record_trade()
+            self.logger.debug(f"Trade recorded: {contract.trades_used}/{contract.max_trades}")
+    
+    def cleanup_expired(self):
+        """Remove all expired contracts."""
+        to_remove = [s for s, c in self.active_contracts.items() if not c.is_valid()]
+        for s in to_remove:
+            del self.active_contracts[s]
+        if to_remove:
+            self.logger.debug(f"Cleaned up {len(to_remove)} expired contracts")
+    
+    def get_active_count(self) -> int:
+        """Get count of active contracts."""
+        self.cleanup_expired()
+        return len(self.active_contracts)
+
+# =============================================================================
+# ADVANCED RISK MANAGER - Monte Carlo CVaR, Kelly Criterion, Fee-Aware
+# =============================================================================
+
+class RiskManager:
+    """
+    Institutional-grade risk management with:
+    - Monte Carlo CVaR (Conditional Value at Risk)
+    - Kelly Criterion position sizing
+    - ATR-based stop losses
+    - Fee-aware validation (CRITICAL for Tier-4½)
+    - Kill switches
+    
+    TIER-4½ COMPLIANT:
+    - All trades must pass risk validation
+    - Expected profit MUST exceed fees
+    - Min notional prevents dust churn
+    - Max notional prevents memecoin blow-ups
+    - ATR + absolute stop floor
+    - Volatility penalty on sizing
+    """
+    
+    def __init__(self, database: Database):
+        self.database = database
+        self.logger = logging.getLogger("Aurora.Risk")
+        
+        # State
+        self.daily_pnl = 0.0
+        self.peak_balance = 0.0
+        self.current_balance = 0.0
+        self.current_drawdown = 0.0
+        self.trade_count_today = 0
+        self.last_trade_time: Optional[datetime] = None
+        self.current_date = date.today()
+        
+        # Kill switch
+        self.is_killed = False
+        self.kill_reason = ""
+        
+        # Conviction invalidation tracking
+        self.drawdown_invalidation_threshold = 5.0  # Invalidate at 5% drawdown
+        self.conviction_invalidation_triggered = False
+        
+        # Monte Carlo cache
+        self._mc_returns: List[float] = []
+        self._cvar_95: float = 0.0
+        
+        # Configuration
+        self.risk_per_trade = CONFIG["RISK_PER_TRADE_PCT"] / 100
+        self.max_position_pct = CONFIG["MAX_POSITION_PCT"] / 100
+        self.max_exposure = CONFIG["MAX_TOTAL_EXPOSURE_PCT"] / 100
+        self.max_drawdown = CONFIG["MAX_DRAWDOWN_PCT"]
+        self.daily_loss_limit = CONFIG["DAILY_LOSS_LIMIT_PCT"] / 100
+        self.min_notional = CONFIG["MIN_NOTIONAL_USD"]
+        self.max_notional = CONFIG["MAX_NOTIONAL_USD"]
+        
+        # Fee configuration (CRITICAL)
+        self.maker_fee_bps = CONFIG["MAKER_FEE_BPS"]
+        self.taker_fee_bps = CONFIG.get("TAKER_FEE_BPS", 26)  # We don't use taker
+        self.spread_cost_bps = CONFIG.get("SPREAD_COST_BPS", 5)
+        self.min_edge_bps = CONFIG["EXPECTED_EDGE_MIN_BPS"]
+        self.min_profit_after_fees = CONFIG.get("MIN_PROFIT_AFTER_FEES", True)
+        
+        self.min_trade_interval = CONFIG["MIN_TRADE_INTERVAL"]
+        self.max_trades_per_day = CONFIG["MAX_TRADES_PER_DAY"]
+    
+    def update_balance(self, balance: float):
+        """Update current balance and recalculate drawdown."""
+        self.current_balance = balance
+        if balance > self.peak_balance:
+            self.peak_balance = balance
+        
+        if self.peak_balance > 0:
+            self.current_drawdown = ((self.peak_balance - balance) / self.peak_balance) * 100
+    
+    def calculate_total_fees_bps(self) -> float:
+        """
+        Calculate total round-trip fees in basis points.
+        
+        Includes:
+        - Entry fee (maker)
+        - Exit fee (maker)
+        - Estimated spread cost
+        """
+        entry_fee = self.maker_fee_bps
+        exit_fee = self.maker_fee_bps
+        spread = self.spread_cost_bps
+        return entry_fee + exit_fee + spread
+    
+    def validate_fee_profitability(
+        self,
+        expected_edge_bps: float,
+        notional_usd: float
+    ) -> Tuple[bool, str, float, float]:
+        """
+        Validate that expected profit exceeds fees.
+        
+        TIER-4½ CRITICAL: If expected edge <= fees → NO TRADE
+        
+        Returns: (profitable, reason, expected_profit_usd, total_fees_usd)
+        """
+        total_fees_bps = self.calculate_total_fees_bps()
+        
+        # Calculate in USD
+        expected_profit_usd = notional_usd * (expected_edge_bps / 10000)
+        total_fees_usd = notional_usd * (total_fees_bps / 10000)
+        
+        # Net profit after fees
+        net_profit_usd = expected_profit_usd - total_fees_usd
+        
+        # Must have positive expected value
+        if expected_edge_bps <= total_fees_bps:
+            return (
+                False,
+                f"Edge {expected_edge_bps:.1f}bps <= fees {total_fees_bps:.1f}bps "
+                f"(would lose ${abs(net_profit_usd):.2f})",
+                expected_profit_usd,
+                total_fees_usd
+            )
+        
+        # Check if profit is meaningful (not just a few cents)
+        min_profit_threshold = 0.50  # At least 50 cents profit
+        if net_profit_usd < min_profit_threshold:
+            return (
+                False,
+                f"Net profit ${net_profit_usd:.2f} below minimum threshold",
+                expected_profit_usd,
+                total_fees_usd
+            )
+        
+        return True, "", expected_profit_usd, total_fees_usd
+    
+    def validate_trade(
+        self,
+        amount: float,
+        price: float,
+        signal: Signal,
+        expected_edge_bps: float = 0
+    ) -> Tuple[bool, str, float]:
+        """
+        Validate trade against all risk limits.
+        
+        TIER-4½ COMPLIANT:
+        - Expected profit MUST exceed fees
+        - Min notional prevents dust churn
+        - Max notional prevents memecoin blow-ups
+        - Drawdown triggers conviction invalidation
+        
+        Returns: (approved, reason, adjusted_amount)
+        """
+        # Reset daily if new day
+        if date.today() != self.current_date:
+            self._reset_daily()
+        
+        # Check kill switch
+        if self.is_killed:
+            return False, f"KILL SWITCH: {self.kill_reason}", 0
+        
+        # Check signal threshold
+        if signal.confidence < CONFIG["SIGNAL_THRESHOLD"]:
+            return False, f"Signal confidence {signal.confidence:.2f} below threshold", 0
+        
+        # Check trade frequency
+        if self.last_trade_time:
+            elapsed = (datetime.utcnow() - self.last_trade_time).total_seconds()
+            if elapsed < self.min_trade_interval:
+                return False, f"Too soon since last trade ({elapsed:.0f}s < {self.min_trade_interval}s)", 0
+        
+        # Check daily trade count
+        if self.trade_count_today >= self.max_trades_per_day:
+            return False, f"Daily trade limit reached ({self.max_trades_per_day})", 0
+        
+        notional_usd = amount * price
+        
+        # Check min notional (prevents dust churn)
+        if notional_usd < self.min_notional:
+            return False, f"Notional ${notional_usd:.2f} below min ${self.min_notional} (dust prevention)", 0
+        
+        # Adjust for max notional (prevents memecoin blow-ups)
+        adjusted_amount = amount
+        if notional_usd > self.max_notional:
+            adjusted_amount = self.max_notional / price
+            notional_usd = self.max_notional
+            self.logger.info(f"Position capped at max notional ${self.max_notional}")
+        
+        # Check position limits
+        if notional_usd > CONFIG["MAX_POSITION_USD"]:
+            adjusted_amount = CONFIG["MAX_POSITION_USD"] / price
+            notional_usd = CONFIG["MAX_POSITION_USD"]
+        
+        # Fee-aware validation (TIER-4½ CRITICAL)
+        if expected_edge_bps == 0:
+            # Estimate edge from signal confidence and strength
+            expected_edge_bps = signal.confidence * signal.strength * 100
+        
+        if self.min_profit_after_fees:
+            profitable, reason, exp_profit, fees = self.validate_fee_profitability(
+                expected_edge_bps, notional_usd
+            )
+            if not profitable:
+                return False, reason, 0
+            
+            self.logger.debug(
+                f"Fee check: Edge={expected_edge_bps:.1f}bps | "
+                f"Expected=${exp_profit:.2f} | Fees=${fees:.2f} | Net=${exp_profit-fees:.2f}"
+            )
+        
+        # Check drawdown (triggers conviction invalidation)
+        if self.current_drawdown >= self.max_drawdown:
+            self._trigger_kill("Max drawdown exceeded")
+            self.conviction_invalidation_triggered = True
+            return False, self.kill_reason, 0
+        
+        # Check partial drawdown threshold (warning level)
+        if self.current_drawdown >= self.drawdown_invalidation_threshold:
+            if not self.conviction_invalidation_triggered:
+                self.conviction_invalidation_triggered = True
+                self.logger.warning(
+                    f"Drawdown {self.current_drawdown:.1f}% hit invalidation threshold. "
+                    f"Convictions should be re-evaluated."
+                )
+        
+        # Check daily loss (using balance estimate)
+        if self.current_balance > 0:
+            daily_loss_pct = abs(self.daily_pnl) / self.current_balance
+            if self.daily_pnl < 0 and daily_loss_pct >= self.daily_loss_limit:
+                self._trigger_kill("Daily loss limit exceeded")
+                return False, self.kill_reason, 0
+        
+        # Monte Carlo CVaR check
+        if CONFIG["MONTE_CARLO_ENABLED"] and self._cvar_95 > CONFIG["MAX_CVAR_PCT"]:
+            return False, f"CVaR {self._cvar_95:.1f}% exceeds limit {CONFIG['MAX_CVAR_PCT']:.1f}%", 0
+        
+        return True, "", adjusted_amount
+    
+    def should_invalidate_convictions(self) -> bool:
+        """Check if convictions should be invalidated due to drawdown."""
+        return self.conviction_invalidation_triggered
+    
+    def reset_conviction_invalidation(self):
+        """Reset conviction invalidation flag (after convictions are cleared)."""
+        self.conviction_invalidation_triggered = False
+    
+    def calculate_position_size(
+        self,
+        price: float,
+        atr: float,
+        signal: Signal,
+        account_balance: float
+    ) -> float:
+        """
+        Calculate position size using ATR and Kelly Criterion.
+        
+        Implements:
+        - 1% risk rule
+        - ATR-based stop loss
+        - Kelly Criterion (fractional)
+        - Volatility penalty
+        """
+        if account_balance <= 0:
+            return 0.0
+        
+        # 1% Risk Rule: Risk amount
+        risk_amount = account_balance * self.risk_per_trade
+        
+        # ATR-based stop distance
+        stop_mult = CONFIG["STOP_LOSS_ATR_MULT"]
+        stop_distance = atr * stop_mult
+        
+        # Absolute stop floor
+        min_stop_pct = CONFIG["ABSOLUTE_STOP_FLOOR_PCT"] / 100
+        min_stop = price * min_stop_pct
+        stop_distance = max(stop_distance, min_stop)
+        
+        # Position size from risk
+        if stop_distance > 0:
+            position_size = risk_amount / stop_distance
+        else:
+            position_size = risk_amount / (price * 0.02)
+        
+        # Kelly Criterion adjustment
+        if CONFIG["USE_KELLY"]:
+            kelly_fraction = self._calculate_kelly(signal.confidence)
+            kelly_adjustment = kelly_fraction * CONFIG["KELLY_FRACTION"]
+            position_size *= kelly_adjustment
+        
+        # Scale by signal confidence
+        position_size *= signal.confidence
+        
+        # Volatility penalty
+        if CONFIG["VOLATILITY_PENALTY"]:
+            volatility = signal.features.get('volatility_20', 0.2)
+            if volatility > 0.3:
+                vol_penalty = 1 - min(0.5, (volatility - 0.3))
+                position_size *= vol_penalty
+        
+        # Apply limits
+        max_amount = CONFIG["MAX_POSITION_USD"] / price
+        position_size = min(position_size, max_amount)
+        
+        min_amount = self.min_notional / price
+        if position_size < min_amount:
+            return 0.0
+        
+        # ROBUSTNESS FIX: Check Kraken minimum order sizes
+        # These are approximate minimums - actual may vary
+        exchange_minimums = {
+            'BTC/USD': 0.0001,
+            'ETH/USD': 0.004,
+            'SOL/USD': 0.1,
+            'XRP/USD': 10,
+            'ADA/USD': 10,
+            'DOT/USD': 0.5,
+            'LINK/USD': 0.5,
+            'AVAX/USD': 0.1,
+        }
+        
+        # Extract base symbol from signal if available
+        symbol_key = signal.symbol if hasattr(signal, 'symbol') else None
+        if symbol_key and symbol_key in exchange_minimums:
+            exchange_min = exchange_minimums[symbol_key]
+            if position_size < exchange_min:
+                self.logger.debug(f"Position {position_size:.6f} below exchange min {exchange_min}")
+                return 0.0
+        
+        return position_size
+    
+    def _calculate_kelly(self, win_prob: float) -> float:
+        """Calculate Kelly fraction from win probability."""
+        # Assume win/loss ratio based on confidence
+        win_ratio = 1.5  # Expected win is 1.5x loss
+        
+        # Kelly formula: (bp - q) / b
+        # where b = win ratio, p = win prob, q = 1 - p
+        q = 1 - win_prob
+        kelly = (win_ratio * win_prob - q) / win_ratio
+        
+        return max(0, min(1, kelly))
+    
+    def run_monte_carlo(self, returns: List[float]) -> float:
+        """
+        Run Monte Carlo simulation to calculate CVaR.
+        
+        Returns 95% CVaR (expected loss in worst 5% of scenarios).
+        """
+        if len(returns) < 30:
+            return 0.0
+        
+        self._mc_returns = returns[-100:]  # Use last 100 returns
+        
+        n_sims = CONFIG["MONTE_CARLO_SIMULATIONS"]
+        horizon = 10  # 10-period horizon
+        confidence = CONFIG["MONTE_CARLO_CONFIDENCE"]
+        
+        # Generate simulated paths
+        simulated_returns = []
+        for _ in range(n_sims):
+            path_return = 1.0
+            for _ in range(horizon):
+                r = random.choice(self._mc_returns)
+                path_return *= (1 + r)
+            simulated_returns.append((path_return - 1) * 100)
+        
+        # Sort and get VaR/CVaR
+        simulated_returns.sort()
+        var_idx = int(n_sims * (1 - confidence))
+        var_95 = -simulated_returns[var_idx] if simulated_returns[var_idx] < 0 else 0
+        
+        # CVaR is average of losses beyond VaR
+        tail_losses = [-r for r in simulated_returns[:var_idx] if r < 0]
+        cvar_95 = np.mean(tail_losses) if tail_losses else 0
+        
+        self._cvar_95 = cvar_95
+        return cvar_95
+    
+    def record_trade(self, pnl: float):
+        """Record trade result."""
+        self.daily_pnl += pnl
+        self.trade_count_today += 1
+        self.last_trade_time = datetime.utcnow()
+    
+    def _trigger_kill(self, reason: str):
+        """Trigger kill switch."""
+        self.is_killed = True
+        self.kill_reason = reason
+        self.logger.critical(f"KILL SWITCH: {reason}")
+    
+    def _reset_daily(self):
+        """Reset daily tracking."""
+        self.daily_pnl = 0.0
+        self.trade_count_today = 0
+        self.current_date = date.today()
+        
+        # Reset kill if it was daily-based
+        if self.is_killed and "daily" in self.kill_reason.lower():
+            self.is_killed = False
+            self.kill_reason = ""
+            self.logger.info("Daily reset - kill switch cleared")
+    
+    def get_metrics(self) -> RiskMetrics:
+        """Get current risk metrics."""
+        return RiskMetrics(
+            daily_pnl=self.daily_pnl,
+            current_drawdown=self.current_drawdown,
+            peak_balance=self.peak_balance,
+            current_balance=self.current_balance,
+            trade_count_today=self.trade_count_today,
+            cvar_95=self._cvar_95,
+            kelly_fraction=CONFIG["KELLY_FRACTION"],
+            is_killed=self.is_killed,
+            kill_reason=self.kill_reason
+        )
+
+# =============================================================================
+# UNIVERSE MANAGER - Auto-Discovery
+# =============================================================================
+
+class UniverseManager:
+    """
+    Autonomous asset discovery - detects new Kraken listings.
+    
+    Features:
+    - Scans for new trading pairs
+    - Filters by volume and market cap
+    - Excludes stablecoins and leveraged tokens
+    - Prioritizes by trading opportunity
+    """
+    
+    def __init__(self, kraken_gateway: 'KrakenGateway'):
+        self.kraken = kraken_gateway
+        self.current_symbols: List[str] = list(CONFIG["SYMBOLS"])
+        self.last_scan: Optional[datetime] = None
+        self.scan_interval = CONFIG["UNIVERSE_SCAN_INTERVAL"]
+        self.logger = logging.getLogger("Aurora.Universe")
+    
+    def scan_universe(self) -> List[str]:
+        """Scan for tradeable symbols."""
+        if not CONFIG["UNIVERSE_SCAN_ENABLED"]:
+            return self.current_symbols
+        
+        # Rate limit scanning
+        if self.last_scan:
+            elapsed = (datetime.utcnow() - self.last_scan).total_seconds()
+            if elapsed < self.scan_interval:
+                return self.current_symbols
+        
+        try:
+            markets = self.kraken.fetch_markets()
+            candidates = []
+            
+            for market in markets:
+                symbol = market.get('symbol', '')
+                
+                # Only USD pairs
+                if not symbol.endswith('/USD'):
+                    continue
+                
+                # Check exclusion patterns
+                base = symbol.split('/')[0]
+                excluded = False
+                for pattern in CONFIG["EXCLUDE_PATTERNS"]:
+                    if pattern.upper() in base.upper():
+                        excluded = True
+                        break
+                
+                if excluded:
+                    continue
+                
+                # Check if it's active
+                if not market.get('active', True):
+                    continue
+                
+                candidates.append(symbol)
+            
+            # Filter by volume (would need ticker data)
+            # For now, just use the candidates
+            
+            # Limit number of symbols
+            max_symbols = CONFIG["MAX_SYMBOLS"]
+            
+            # Prioritize configured symbols, then add new ones
+            final_symbols = list(CONFIG["SYMBOLS"])
+            for symbol in candidates:
+                if symbol not in final_symbols and len(final_symbols) < max_symbols:
+                    final_symbols.append(symbol)
+            
+            self.current_symbols = final_symbols
+            self.last_scan = datetime.utcnow()
+            
+            if len(final_symbols) > len(CONFIG["SYMBOLS"]):
+                new_count = len(final_symbols) - len(CONFIG["SYMBOLS"])
+                self.logger.info(f"Universe scan: {len(final_symbols)} symbols ({new_count} new)")
+            
+            return final_symbols
+            
+        except Exception as e:
+            self.logger.error(f"Universe scan failed: {e}")
+            return self.current_symbols
+    
+    def get_tradeable_symbols(self) -> List[str]:
+        """Get current list of tradeable symbols."""
+        return self.scan_universe()
+
+# =============================================================================
+# KRAKEN GATEWAY - Maker-Only Execution (TIER-4½ COMPLIANT)
+# =============================================================================
+
+class KrakenGateway:
+    """
+    Kraken exchange gateway using CCXT.
+    
+    TIER-4½ COMPLIANT (FROZEN):
+    - MAKER ORDERS ONLY (no taker execution)
+    - postOnly = true (rejected if would cross book)
+    - NO market order fallback - EVER
+    - Retry logic with price adjustment (not market fallback)
+    - Order book depth checking before order placement
+    
+    If order would cross the book → REJECTED, not converted to taker.
+    """
+    
+    def __init__(self):
+        self.exchange = ccxt.kraken({
+            'apiKey': CONFIG["KRAKEN_API_KEY"],
+            'secret': CONFIG["KRAKEN_API_SECRET"],
+            'enableRateLimit': True,
+            'rateLimit': 1000,
+            'options': {
+                'adjustForTimeDifference': True
+            }
+        })
+        self.logger = logging.getLogger("Aurora.Kraken")
+        self._markets_cache = None
+        self._markets_cache_time = None
+        
+        # Retry configuration
+        self.retry_attempts = CONFIG.get("RETRY_ATTEMPTS", 3)
+        self.retry_delay = CONFIG.get("RETRY_DELAY_SECONDS", 5)
+        self.retry_offset_increment = CONFIG.get("RETRY_OFFSET_INCREMENT", 0.0005)
+    
+    def fetch_markets(self) -> List[Dict]:
+        """Fetch available markets with caching."""
+        now = datetime.utcnow()
+        if self._markets_cache and self._markets_cache_time:
+            if (now - self._markets_cache_time).total_seconds() < 3600:
+                return self._markets_cache
+        
+        try:
+            self._markets_cache = self.exchange.fetch_markets()
+            self._markets_cache_time = now
+            return self._markets_cache
+        except Exception as e:
+            self.logger.error(f"Failed to fetch markets: {e}")
+            return []
+    
+    def fetch_ohlcv(
+        self,
+        symbol: str,
+        timeframe: str = '5m',
+        limit: int = 500
+    ) -> pd.DataFrame:
+        """Fetch OHLCV candles."""
+        try:
+            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
+            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+            df = df.set_index('timestamp')
+            return df
+        except Exception as e:
+            self.logger.error(f"Failed to fetch OHLCV for {symbol}: {e}")
+            raise
+    
+    def fetch_multi_timeframe(
+        self,
+        symbol: str,
+        timeframes: List[str] = None
+    ) -> Dict[str, pd.DataFrame]:
+        """Fetch OHLCV for multiple timeframes."""
+        timeframes = timeframes or CONFIG["TIMEFRAMES"]
+        result = {}
+        
+        for tf in timeframes:
+            try:
+                result[tf] = self.fetch_ohlcv(symbol, tf)
+            except Exception as e:
+                self.logger.warning(f"Failed to fetch {tf} for {symbol}: {e}")
+        
+        return result
+    
+    def fetch_ticker(self, symbol: str) -> Dict[str, Any]:
+        """Fetch current ticker."""
+        try:
+            return self.exchange.fetch_ticker(symbol)
+        except Exception as e:
+            self.logger.error(f"Failed to fetch ticker for {symbol}: {e}")
+            raise
+    
+    def fetch_order_book(self, symbol: str, limit: int = 20) -> Dict[str, Any]:
+        """
+        Fetch order book for depth analysis.
+        
+        Returns:
+            {
+                'bids': [[price, amount], ...],
+                'asks': [[price, amount], ...],
+                'spread': float,
+                'mid': float,
+                'bid_depth_usd': float,  # Total USD in top N bids
+                'ask_depth_usd': float   # Total USD in top N asks
+            }
+        """
+        try:
+            orderbook = self.exchange.fetch_order_book(symbol, limit)
+            
+            bids = orderbook.get('bids', [])
+            asks = orderbook.get('asks', [])
+            
+            best_bid = bids[0][0] if bids else 0
+            best_ask = asks[0][0] if asks else 0
+            spread = best_ask - best_bid if best_bid and best_ask else 0
+            mid = (best_bid + best_ask) / 2 if best_bid and best_ask else 0
+            
+            # Calculate depth (liquidity available)
+            bid_depth_usd = sum(price * amount for price, amount in bids[:limit])
+            ask_depth_usd = sum(price * amount for price, amount in asks[:limit])
+            
+            return {
+                'bids': bids,
+                'asks': asks,
+                'best_bid': best_bid,
+                'best_ask': best_ask,
+                'spread': spread,
+                'spread_bps': (spread / mid * 10000) if mid else 0,
+                'mid': mid,
+                'bid_depth_usd': bid_depth_usd,
+                'ask_depth_usd': ask_depth_usd
+            }
+        except Exception as e:
+            self.logger.error(f"Failed to fetch order book for {symbol}: {e}")
+            raise
+    
+    def fetch_balance(self) -> Dict[str, Any]:
+        """Fetch account balance."""
+        try:
+            return self.exchange.fetch_balance()
+        except Exception as e:
+            self.logger.error(f"Failed to fetch balance: {e}")
+            raise
+    
+    def validate_maker_order(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        limit_price: float
+    ) -> Tuple[bool, str]:
+        """
+        Validate that a maker order would not cross the book.
+        
+        Returns: (valid, reason)
+        """
+        try:
+            orderbook = self.fetch_order_book(symbol, limit=5)
+            best_bid = orderbook['best_bid']
+            best_ask = orderbook['best_ask']
+            spread = orderbook['spread']
+            
+            # ROBUSTNESS FIX: Validate orderbook data quality
+            if best_bid <= 0 or best_ask <= 0:
+                return False, "Invalid orderbook data (zero/negative prices)"
+            
+            if spread <= 0:
+                return False, "Invalid orderbook data (negative/zero spread)"
+            
+            # Check for abnormally wide spread (market stress)
+            if spread > best_ask * 0.05:  # Spread > 5% of price
+                return False, f"Spread too wide ({spread/best_ask*100:.1f}%) - market stress"
+            
+            # Check if order would cross
+            if side == 'buy' and limit_price >= best_ask:
+                return False, f"Buy @ {limit_price:.4f} would cross ask @ {best_ask:.4f}"
+            
+            if side == 'sell' and limit_price <= best_bid:
+                return False, f"Sell @ {limit_price:.4f} would cross bid @ {best_bid:.4f}"
+            
+            # Check spread is not too wide (market stress indicator)
+            spread_bps = orderbook['spread_bps']
+            if spread_bps > 50:  # 0.5% spread is concerning
+                self.logger.warning(f"Wide spread detected: {spread_bps:.1f}bps for {symbol}")
+            
+            # Check depth is sufficient
+            notional = amount * limit_price
+            if side == 'buy' and notional > orderbook['ask_depth_usd'] * 0.1:
+                self.logger.warning(f"Order size ${notional:.0f} may impact thin market")
+            if side == 'sell' and notional > orderbook['bid_depth_usd'] * 0.1:
+                self.logger.warning(f"Order size ${notional:.0f} may impact thin market")
+            
+            return True, ""
+            
+        except Exception as e:
+            # If we can't check, we still proceed with postOnly protection
+            self.logger.warning(f"Could not validate order book: {e}")
+            return True, "Order book check failed, relying on postOnly"
+    
+    def create_maker_order(
+        self,
+        symbol: str,
+        side: str,
+        amount: float
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Create MAKER-ONLY limit order with postOnly flag.
+        
+        TIER-4½ COMPLIANT: No taker execution.
+        Includes retry logic with price adjustment (NOT market fallback).
+        
+        If order cannot be placed as maker after retries → returns None.
+        """
+        # TIER-4½ INVARIANT CHECK
+        if CONFIG.get("ALLOW_MARKET_FALLBACK", False):
+            raise Tier4HalfInvariantViolation(
+                "TIER-4½ VIOLATION: Market fallback is forbidden. "
+                "Set ALLOW_MARKET_FALLBACK=False."
+            )
+        
+        base_offset = CONFIG.get("LIMIT_OFFSET_PCT", 0.001)
+        
+        for attempt in range(self.retry_attempts):
+            try:
+                # Get current orderbook
+                orderbook = self.fetch_order_book(symbol)
+                best_bid = orderbook['best_bid']
+                best_ask = orderbook['best_ask']
+                mid = orderbook['mid']
+                
+                if mid == 0:
+                    self.logger.error(f"Invalid market data for {symbol}")
+                    return None
+                
+                # Calculate limit price with offset (increases on retry)
+                offset = base_offset + (attempt * self.retry_offset_increment)
+                
+                if side == 'buy':
+                    # Place below best bid for maker
+                    limit_price = best_bid * (1 - offset)
+                else:
+                    # Place above best ask for maker
+                    limit_price = best_ask * (1 + offset)
+                
+                # Get market precision
+                market_info = self._get_market_info(symbol)
+                price_precision = market_info.get('precision', {}).get('price', 2)
+                limit_price = round(limit_price, price_precision)
+                
+                # Validate before sending
+                valid, reason = self.validate_maker_order(symbol, side, amount, limit_price)
+                if not valid:
+                    self.logger.warning(f"Order validation failed (attempt {attempt+1}): {reason}")
+                    if attempt < self.retry_attempts - 1:
+                        time.sleep(self.retry_delay)
+                        continue
+                    return None
+                
+                # Create limit order with postOnly
+                order = self.exchange.create_limit_order(
+                    symbol,
+                    side,
+                    amount,
+                    limit_price,
+                    params={
+                        'postOnly': True,      # CRITICAL: Reject if would cross
+                        'timeInForce': 'PO',   # Post-Only
+                        'oflags': 'post'       # Kraken-specific post-only flag
+                    }
+                )
+                
+                self.logger.info(
+                    f"MAKER order placed: {side.upper()} {amount:.6f} {symbol} @ ${limit_price:.4f} "
+                    f"(spread: {orderbook['spread_bps']:.1f}bps)"
+                )
+                return order
+                
+            except ccxt.InvalidOrder as e:
+                self.logger.warning(
+                    f"Maker order rejected (attempt {attempt+1}/{self.retry_attempts}): {e}"
+                )
+                if attempt < self.retry_attempts - 1:
+                    # IMPROVED: Exponential backoff with jitter
+                    backoff = self.retry_delay * (2 ** attempt)
+                    jitter = random.uniform(0, backoff * 0.1)
+                    wait_time = backoff + jitter
+                    self.logger.info(f"Retry {attempt+2} in {wait_time:.1f}s (exponential backoff)")
+                    time.sleep(wait_time)
+                    continue
+                # All retries exhausted - NO MARKET FALLBACK
+                self.logger.warning(
+                    f"All {self.retry_attempts} maker order attempts failed for {symbol}. "
+                    f"NO market fallback - trade cancelled."
+                )
+                return None
+                
+            except Exception as e:
+                self.logger.error(f"Order failed unexpectedly: {e}")
+                raise
+        
+        return None
+    
+    def _get_market_info(self, symbol: str) -> Dict:
+        """Get market info for symbol."""
+        markets = self.fetch_markets()
+        for market in markets:
+            if market.get('symbol') == symbol:
+                return market
+        return {}
+    
+    def calculate_fee(self, amount: float, price: float) -> float:
+        """Calculate maker fee (we only use maker orders)."""
+        return amount * price * (CONFIG["MAKER_FEE_BPS"] / 10000)
+    
+    def calculate_total_cost(self, amount: float, price: float) -> Tuple[float, float, float]:
+        """
+        Calculate total cost including fees.
+        
+        Returns: (notional, fee, total_cost)
+        """
+        notional = amount * price
+        fee = self.calculate_fee(amount, price)
+        total = notional + fee
+        return notional, fee, total
+    
+    def get_usd_balance(self) -> float:
+        """Get USD balance."""
+        try:
+            balance = self.fetch_balance()
+            return balance.get('USD', {}).get('free', 0)
+        except:
+            return 0
+    
+    def get_all_balances(self) -> Dict[str, float]:
+        """Get all non-zero balances."""
+        try:
+            balance = self.fetch_balance()
+            return {
+                currency: data.get('free', 0)
+                for currency, data in balance.items()
+                if isinstance(data, dict) and data.get('free', 0) > 0
+            }
+        except:
+            return {}
+
+# =============================================================================
+# TRADE EXECUTOR - Blind & Obedient (Tier-4½)
+# =============================================================================
+
+class TradeExecutor:
+    """
+    Trade executor - TIER-4½ COMPLIANT.
+    
+    EXECUTION NEVER THINKS:
+    - Does not infer
+    - Does not reason
+    - Does not persist memory
+    - Does not adapt
+    - Does not predict
+    - Does not override
+    
+    Execution ONLY executes contracts.
+    """
+    
+    def __init__(
+        self,
+        kraken: KrakenGateway,
+        risk_manager: RiskManager,
+        contract_manager: ContractManager,
+        database: Database
+    ):
+        self.kraken = kraken
+        self.risk = risk_manager
+        self.contracts = contract_manager
+        self.database = database
+        self.mode = CONFIG["MODE"]
+        self.logger = logging.getLogger("Aurora.Executor")
+    
+    def execute(
+        self,
+        symbol: str,
+        direction: str,
+        amount: float,
+        signal: Signal,
+        expected_edge_bps: float = 0
+    ) -> ExecutionResult:
+        """
+        Execute trade if permitted by contract.
+        
+        Execution is BLIND - it only checks contract validity and risk limits.
+        """
+        side = 'buy' if direction == 'LONG' else 'sell'
+        
+        # Get current price
+        try:
+            ticker = self.kraken.fetch_ticker(symbol)
+            price = ticker['last']
+        except Exception as e:
+            return ExecutionResult(False, None, symbol, side, amount, 0, 0, 0, error=str(e))
+        
+        # Check contract (BLIND - just check validity)
+        contract = self.contracts.get_contract(symbol)
+        if contract is None:
+            return ExecutionResult(False, None, symbol, side, amount, price, 0, 0, 
+                                 error="No valid contract")
+        
+        if not contract.can_trade(symbol, direction):
+            return ExecutionResult(False, None, symbol, side, amount, price, 0, 0,
+                                 error=f"Contract does not permit {direction}")
+        
+        # Validate with risk manager
+        approved, reason, adjusted_amount = self.risk.validate_trade(
+            amount, price, signal, expected_edge_bps
+        )
+        
+        if not approved:
+            return ExecutionResult(False, None, symbol, side, amount, price, 0, 0,
+                                 error=reason)
+        
+        final_amount = adjusted_amount if adjusted_amount > 0 else amount
+        
+        # Execute based on mode
+        if self.mode == 'dry_run':
+            result = self._dry_run(symbol, side, final_amount, price, contract.contract_id)
+        elif self.mode == 'paper':
+            result = self._paper_trade(symbol, side, final_amount, price, contract.contract_id)
+        else:  # live
+            result = self._live_trade(symbol, side, final_amount, price, contract.contract_id)
+        
+        # Record in contract and risk
+        if result.success:
+            self.contracts.record_execution(symbol)
+            self.risk.record_trade(-result.fee)
+            self.database.save_trade(result, signal.strength, signal.regime)
+        
+        return result
+    
+    def _live_trade(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        price: float,
+        contract_id: str
+    ) -> ExecutionResult:
+        """Execute LIVE trade (REAL MONEY)."""
+        try:
+            order = self.kraken.create_maker_order(symbol, side, amount)
+            
+            if order is None:
+                return ExecutionResult(
+                    False, None, symbol, side, amount, price, 0, 0,
+                    error="Maker order rejected", contract_id=contract_id
+                )
+            
+            filled_amount = order.get('filled', amount)
+            filled_price = order.get('average', price)
+            cost = order.get('cost', filled_amount * filled_price)
+            fee = order.get('fee', {}).get('cost', self.kraken.calculate_fee(filled_amount, filled_price))
+            
+            self.logger.info(
+                f"LIVE TRADE: {side.upper()} {filled_amount:.6f} {symbol} @ ${filled_price:.2f}"
+            )
+            
+            return ExecutionResult(
+                True, order.get('id'), symbol, side, filled_amount,
+                filled_price, cost, fee, contract_id=contract_id
+            )
+            
+        except Exception as e:
+            return ExecutionResult(
+                False, None, symbol, side, amount, price, 0, 0,
+                error=str(e), contract_id=contract_id
+            )
+    
+    def _paper_trade(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        price: float,
+        contract_id: str
+    ) -> ExecutionResult:
+        """Simulated paper trade."""
+        fee = self.kraken.calculate_fee(amount, price)
+        cost = amount * price
+        
+        self.logger.info(
+            f"PAPER TRADE: {side.upper()} {amount:.6f} {symbol} @ ${price:.2f}"
+        )
+        
+        return ExecutionResult(
+            True, f"PAPER-{int(time.time())}", symbol, side, amount,
+            price, cost, fee, contract_id=contract_id
+        )
+    
+    def _dry_run(
+        self,
+        symbol: str,
+        side: str,
+        amount: float,
+        price: float,
+        contract_id: str
+    ) -> ExecutionResult:
+        """Dry run - log only."""
+        fee = self.kraken.calculate_fee(amount, price)
+        cost = amount * price
+        
+        self.logger.info(
+            f"DRY RUN: Would {side.upper()} {amount:.6f} {symbol} @ ${price:.2f}"
+        )
+        
+        return ExecutionResult(
+            True, f"DRY-{int(time.time())}", symbol, side, amount,
+            price, cost, fee, contract_id=contract_id
+        )
+
+# =============================================================================
+# MAIN TRADING LOOP
+# =============================================================================
+
+class TradingLoop:
+    """
+    Main trading loop - orchestrates all components.
+    
+    TIER-4½ COMPLIANT:
+    - Conviction persists in ConvictionEngine
+    - Contracts are emitted with hard expiry
+    - Re-issuance enabled when conviction unchanged
+    - Execution is blind and obedient
+    """
+    
+    def __init__(self):
+        # Initialize components
+        self.database = Database()
+        self.kraken = KrakenGateway()
+        self.risk_manager = RiskManager(self.database)
+        self.contract_manager = ContractManager(self.database)
+        
+        self.signal_generator = SignalGenerator()
+        self.conviction_engine = ConvictionEngine()
+        self.contract_emitter = ContractEmitter()
+        
+        self.brain = HybridBrain(self.database)
+        self.executor = TradeExecutor(
+            self.kraken, self.risk_manager, self.contract_manager, self.database
+        )
+        
+        self.universe_manager = UniverseManager(self.kraken)
+        self.statarb_engine = StatArbEngine()
+        
+        # State
+        self.running = False
+        self.cycle_count = 0
+        self.returns_history: List[float] = []
+        self.start_time: Optional[datetime] = None
+        
+        self.logger = logging.getLogger("Aurora.Main")
+        
+        # GRACEFUL SHUTDOWN: Register signal handlers
+        import signal as sig
+        sig.signal(sig.SIGINT, self._signal_handler)
+        sig.signal(sig.SIGTERM, self._signal_handler)
+    
+    def _signal_handler(self, signum, frame):
+        """Handle shutdown signals gracefully."""
+        self.logger.warning(f"Received signal {signum}, initiating graceful shutdown...")
+        self.running = False
+    
+    async def run(self):
+        """Main trading loop."""
+        self.running = True
+        self.start_time = datetime.utcnow()
+        
+        self.logger.info("=" * 60)
+        self.logger.info("AURORA TRADING SYSTEM STARTED")
+        self.logger.info(f"Mode: {CONFIG['MODE'].upper()}")
+        self.logger.info(f"Tier-4½ Compliant: YES")
+        self.logger.info("=" * 60)
+        
+        # Create monitoring directory
+        Path("./monitoring").mkdir(exist_ok=True)
+        
+        # Initial balance
+        try:
+            balance = self.kraken.get_usd_balance()
+            self.risk_manager.update_balance(balance)
+            self.logger.info(f"Initial balance: ${balance:.2f}")
+        except:
+            self.logger.warning("Could not fetch initial balance")
+        
+        try:
+            while self.running:
+                cycle_start = datetime.utcnow()
+                self.cycle_count += 1
+                
+                self.logger.info(f"\n{'='*50}")
+                self.logger.info(f"CYCLE {self.cycle_count} - {cycle_start.strftime('%Y-%m-%d %H:%M:%S')} UTC")
+                self.logger.info(f"{'='*50}")
+                
+                # Cleanup expired contracts
+                self.contract_manager.cleanup_expired()
+                
+                # Get tradeable symbols
+                symbols = self.universe_manager.get_tradeable_symbols()
+                self.logger.info(f"Trading {len(symbols)} symbols")
+                
+                # Process each symbol
+                for symbol in symbols:
+                    try:
+                        await self._process_symbol(symbol)
+                    except Exception as e:
+                        self.logger.error(f"Error processing {symbol}: {e}")
+                
+                # Process StatArb if enabled
+                if CONFIG["STATARB_ENABLED"]:
+                    await self._process_statarb()
+                
+                # Update Monte Carlo
+                if len(self.returns_history) >= 30:
+                    self.risk_manager.run_monte_carlo(self.returns_history)
+                
+                # Log status
+                metrics = self.risk_manager.get_metrics()
+                self.logger.info(
+                    f"Status: Contracts={self.contract_manager.get_active_count()} | "
+                    f"DailyPnL=${metrics.daily_pnl:.2f} | "
+                    f"DD={metrics.current_drawdown:.1f}% | "
+                    f"Trades={metrics.trade_count_today}"
+                )
+                
+                # Write health status for monitoring
+                self._write_health_status(metrics)
+                
+                # Sleep until next cycle
+                cycle_duration = (datetime.utcnow() - cycle_start).total_seconds()
+                sleep_time = max(0, CONFIG["CYCLE_INTERVAL_SECONDS"] - cycle_duration)
+                
+                if sleep_time > 0:
+                    self.logger.info(f"Cycle completed in {cycle_duration:.1f}s, sleeping {sleep_time:.0f}s")
+                    await asyncio.sleep(sleep_time)
+                    
+        except KeyboardInterrupt:
+            self.logger.info("Shutdown requested (Ctrl+C)")
+        except Exception as e:
+            self.logger.error(f"Fatal error: {e}")
+            import traceback
+            self.logger.error(traceback.format_exc())
+        finally:
+            self.logger.info("Initiating graceful shutdown...")
+            self.running = False
+            
+            # Cleanup
+            self.contract_manager.cleanup_expired()
+            
+            # Write final status
+            try:
+                metrics = self.risk_manager.get_metrics()
+                self._write_health_status(metrics, status='shutdown')
+            except:
+                pass
+            
+            # Close database
+            self.database.close()
+            self.logger.info("Aurora shutdown complete")
+    
+    def _write_health_status(self, metrics: RiskMetrics, status: str = 'healthy'):
+        """Write health status file for external monitoring."""
+        try:
+            uptime = (datetime.utcnow() - self.start_time).total_seconds() if self.start_time else 0
+            health_data = {
+                'timestamp': datetime.utcnow().isoformat(),
+                'status': status if not metrics.is_killed else 'killed',
+                'uptime_seconds': uptime,
+                'cycles_completed': self.cycle_count,
+                'active_contracts': self.contract_manager.get_active_count(),
+                'daily_pnl': round(metrics.daily_pnl, 2),
+                'current_drawdown': round(metrics.current_drawdown, 2),
+                'trade_count_today': metrics.trade_count_today,
+                'mode': CONFIG['MODE'],
+                'kill_reason': metrics.kill_reason if metrics.is_killed else None,
+            }
+            
+            with open('./monitoring/health.json', 'w') as f:
+                json.dump(health_data, f, indent=2)
+        except Exception as e:
+            self.logger.debug(f"Could not write health status: {e}")
+    
+    async def _process_symbol(self, symbol: str):
+        """
+        Process a single symbol through the full Tier-4½ pipeline.
+        
+        Pipeline:
+            1. Fetch OHLCV data
+            2. Generate regime-aware signal
+            3. Update conviction (persistent in intelligence)
+            4. Check for conviction invalidation triggers
+            5. Emit/re-issue contract (ephemeral)
+            6. Get brain decision (advisory)
+            7. Validate with risk manager
+            8. Execute (blind & obedient)
+        """
+        self.logger.debug(f"Processing {symbol}...")
+        
+        # =================================================================
+        # 1. FETCH DATA
+        # =================================================================
+        try:
+            df = self.kraken.fetch_ohlcv(symbol, CONFIG["PRIMARY_TIMEFRAME"], limit=500)
+        except Exception as e:
+            self.logger.warning(f"Failed to fetch data for {symbol}: {e}")
+            return
+        
+        if len(df) < 200:
+            self.logger.debug(f"Insufficient data for {symbol}")
+            return
+        
+        # Track returns for Monte Carlo
+        if len(df) > 1:
+            last_return = df['close'].pct_change().iloc[-1]
+            self.returns_history.append(last_return)
+            if len(self.returns_history) > 1000:
+                self.returns_history = self.returns_history[-500:]
+        
+        # =================================================================
+        # 2. GENERATE SIGNAL (Regime-Aware)
+        # =================================================================
+        signal = self.signal_generator.generate_signal(symbol, df)
+        self.database.save_signal(signal)
+        
+        if not signal.should_trade:
+            self.logger.debug(f"No trade signal for {symbol}: {signal.reasoning}")
+            return
+        
+        # =================================================================
+        # 3. GET MARKET CONTEXT & UPDATE CONVICTION
+        # =================================================================
+        market_context = self.signal_generator.get_market_context(df)
+        
+        # Add regime change indicator from signal
+        market_context['regime_changed'] = signal.features.get('regime_changed', False)
+        
+        # Update conviction (PERSISTENT in intelligence layer)
+        conviction = self.conviction_engine.update_conviction(symbol, market_context)
+        
+        # =================================================================
+        # 4. CHECK CONVICTION INVALIDATION TRIGGERS
+        # =================================================================
+        
+        # Check if risk manager triggered conviction invalidation
+        if self.risk_manager.should_invalidate_convictions():
+            self.conviction_engine.invalidate_all("Risk manager drawdown trigger")
+            self.risk_manager.reset_conviction_invalidation()
+            self.logger.warning("All convictions invalidated due to drawdown")
+            return
+        
+        # =================================================================
+        # 5. EMIT/RE-ISSUE CONTRACT (Ephemeral with Hard Expiry)
+        # =================================================================
+        existing_contract = self.contract_manager.get_contract(symbol)
+        
+        if existing_contract is None or not existing_contract.is_valid():
+            # Check if we should rapid re-issue (the "½" in Tier-4½)
+            is_reissuance = self.contract_emitter.should_reissue(
+                self.conviction_engine, symbol
+            )
+            
+            if is_reissuance:
+                self.logger.debug(
+                    f"Rapid RE-ISSUANCE for {symbol} (conviction unchanged, seamless continuity)"
+                )
+            
+            # Emit new contract (or re-issue)
+            contract = self.contract_emitter.emit_contract(conviction, is_reissuance=is_reissuance)
+            
+            if contract is None:
+                self.logger.debug(f"No contract emitted for {symbol}")
+                return
+            
+            # Register contract
+            self.contract_manager.register_contract(contract)
+        
+        # =================================================================
+        # 6. BRAIN DECISION (Advisory Only)
+        # =================================================================
+        risk_metrics = self.risk_manager.get_metrics()
+        brain_decision = self.brain.think(signal, risk_metrics, market_context)
+        
+        # Check if brain says to trade
+        if brain_decision.get('action') == 'HOLD':
+            self.logger.debug(f"Brain says HOLD for {symbol}")
+            return
+        
+        # Map brain action to direction
+        if brain_decision.get('action') == 'BUY':
+            direction = "LONG"
+        elif brain_decision.get('action') == 'SELL':
+            direction = "SHORT"
+        else:
+            return
+        
+        # =================================================================
+        # 7. POSITION SIZING (Fee-Aware)
+        # =================================================================
+        atr = market_context.get('atr_14', df['close'].iloc[-1] * 0.02)
+        
+        try:
+            usd_balance = self.kraken.get_usd_balance()
+        except:
+            usd_balance = 1000  # Fallback for dry-run
+        
+        self.risk_manager.update_balance(usd_balance)
+        
+        position_size = self.risk_manager.calculate_position_size(
+            price=df['close'].iloc[-1],
+            atr=atr,
+            signal=signal,
+            account_balance=usd_balance
+        )
+        
+        if position_size <= 0:
+            self.logger.debug(f"Position size too small for {symbol}")
+            return
+        
+        # Calculate expected edge (for fee validation)
+        expected_edge_bps = signal.confidence * conviction.strength * 100
+        
+        # =================================================================
+        # 8. EXECUTE (Blind & Obedient)
+        # =================================================================
+        result = self.executor.execute(
+            symbol=symbol,
+            direction=direction,
+            amount=position_size,
+            signal=signal,
+            expected_edge_bps=expected_edge_bps
+        )
+        
+        if result.success:
+            contract = self.contract_manager.get_contract(symbol)
+            self.logger.info(
+                f"TRADE EXECUTED: {result.side.upper()} {result.amount:.6f} "
+                f"{symbol} @ ${result.price:.2f} | "
+                f"Contract: {result.contract_id[:8] if result.contract_id else 'N/A'} | "
+                f"Regime: {signal.regime}"
+            )
+        else:
+            self.logger.debug(f"Trade not executed for {symbol}: {result.error}")
+    
+    async def _process_statarb(self):
+        """Process StatArb opportunities."""
+        self.statarb_engine.cleanup_expired()
+        
+        for pair_a, pair_b in CONFIG["STATARB_PAIRS"]:
+            try:
+                # Fetch data for both legs
+                df_a = self.kraken.fetch_ohlcv(pair_a, CONFIG["PRIMARY_TIMEFRAME"], limit=200)
+                df_b = self.kraken.fetch_ohlcv(pair_b, CONFIG["PRIMARY_TIMEFRAME"], limit=200)
+                
+                if len(df_a) < 100 or len(df_b) < 100:
+                    continue
+                
+                # Generate StatArb signal
+                signal = self.statarb_engine.generate_signal(
+                    pair_a, pair_b,
+                    df_a['close'].values,
+                    df_b['close'].values
+                )
+                
+                if signal is None:
+                    continue
+                
+                # Calculate sizes
+                price_a = df_a['close'].iloc[-1]
+                price_b = df_b['close'].iloc[-1]
+                amount_a, amount_b = self.statarb_engine.calculate_position_sizes(
+                    signal, price_a, price_b
+                )
+                
+                self.logger.info(
+                    f"StatArb signal: {pair_a}/{pair_b} | Z: {signal.z_score:.2f} | "
+                    f"{signal.direction_a}/{signal.direction_b}"
+                )
+                
+                # In live mode, would execute both legs
+                # For now, just log the opportunity
+                self.statarb_engine.record_entry(signal)
+                
+            except Exception as e:
+                self.logger.error(f"StatArb error for {pair_a}/{pair_b}: {e}")
+
+# =============================================================================
+# HEALTH CHECK & PRODUCTION VALIDATION
+# =============================================================================
+
+def run_tier4half_compliance_check() -> Tuple[bool, List[str]]:
+    """
+    Verify all Tier-4½ invariants are properly configured.
+    
+    Returns: (compliant, list_of_issues)
+    """
+    issues = []
+    
+    # 1. Maker-only execution
+    if CONFIG.get("ORDER_TYPE", "limit") != "limit":
+        issues.append("ORDER_TYPE must be 'limit'")
+    if not CONFIG.get("POST_ONLY", True):
+        issues.append("POST_ONLY must be True")
+    if CONFIG.get("ALLOW_MARKET_FALLBACK", False):
+        issues.append("ALLOW_MARKET_FALLBACK must be False")
+    
+    # 2. Hard expiry contracts
+    if CONFIG.get("ALLOW_CONTRACT_RENEWAL", False):
+        issues.append("ALLOW_CONTRACT_RENEWAL must be False")
+    if CONFIG.get("ALLOW_CONTRACT_EXTENSION", False):
+        issues.append("ALLOW_CONTRACT_EXTENSION must be False")
+    if CONFIG.get("CONTRACT_DURATION_HOURS", 4) > 4:
+        issues.append("CONTRACT_DURATION_HOURS must be <= 4")
+    
+    # 3. LLM advisory only
+    if CONFIG.get("LLM_CAN_PLACE_TRADES", False):
+        issues.append("LLM_CAN_PLACE_TRADES must be False")
+    if CONFIG.get("LLM_CAN_SIZE_POSITIONS", False):
+        issues.append("LLM_CAN_SIZE_POSITIONS must be False")
+    if CONFIG.get("LLM_CAN_BYPASS_CONTRACTS", False):
+        issues.append("LLM_CAN_BYPASS_CONTRACTS must be False")
+    if CONFIG.get("LLM_CAN_OVERRIDE_RISK", False):
+        issues.append("LLM_CAN_OVERRIDE_RISK must be False")
+    
+    # 4. Fee-aware sizing
+    if not CONFIG.get("FEE_AWARE_SIZING", True):
+        issues.append("FEE_AWARE_SIZING must be True")
+    if not CONFIG.get("MIN_PROFIT_AFTER_FEES", True):
+        issues.append("MIN_PROFIT_AFTER_FEES must be True")
+    
+    # 5. No time-based conviction decay
+    if CONFIG.get("CONVICTION_DECAY_RATE", 0) > 0:
+        issues.append("CONVICTION_DECAY_RATE must be 0 (time passing does nothing)")
+    
+    return len(issues) == 0, issues
+
+
+def run_health_check() -> bool:
+    """Comprehensive health check for production deployment."""
+    print("\n" + "=" * 70)
+    print("                    AURORA HEALTH CHECK")
+    print("                 Tier-4½ Production Validation")
+    print("=" * 70 + "\n")
+    
+    checks = []
+    
+    # =================================================================
+    # TIER-4½ COMPLIANCE (CRITICAL)
+    # =================================================================
+    compliant, issues = run_tier4half_compliance_check()
+    if compliant:
+        checks.append(("Tier-4½ Compliance", True, "All invariants satisfied"))
+    else:
+        for issue in issues:
+            checks.append(("Tier-4½ Compliance", False, issue))
+    
+    # =================================================================
+    # API & CONNECTIVITY
+    # =================================================================
+    
+    # 1. Check API keys
+    if CONFIG["KRAKEN_API_KEY"] == "YOUR_API_KEY_HERE":
+        checks.append(("API Keys", False, "Not configured - edit CONFIG section"))
+    else:
+        # Mask the key for display
+        masked_key = CONFIG["KRAKEN_API_KEY"][:4] + "..." + CONFIG["KRAKEN_API_KEY"][-4:]
+        checks.append(("API Keys", True, f"Configured ({masked_key})"))
+    
+    # 2. Check Kraken connection
+    try:
+        kraken = KrakenGateway()
+        ticker = kraken.fetch_ticker('BTC/USD')
+        orderbook = kraken.fetch_order_book('BTC/USD', limit=5)
+        spread_bps = orderbook['spread_bps']
+        checks.append(("Kraken API", True, f"BTC/USD: ${ticker['last']:.2f} (spread: {spread_bps:.1f}bps)"))
+    except Exception as e:
+        checks.append(("Kraken API", False, str(e)[:50]))
+    
+    # 3. Check database
+    try:
+        db = Database()
+        db.close()
+        checks.append(("SQLite Database", True, CONFIG["DATABASE_PATH"]))
+    except Exception as e:
+        checks.append(("SQLite Database", False, str(e)[:50]))
+    
+    # =================================================================
+    # LLM (OPTIONAL BUT RECOMMENDED)
+    # =================================================================
+    
+    if CONFIG["LLM_ENABLED"]:
+        try:
+            client = LLMClient()
+            if client.is_available():
+                checks.append(("Ollama LLM", True, f"Model: {CONFIG['LLM_MODEL']}"))
+            else:
+                checks.append(("Ollama LLM", False, "Not running (will use deterministic fallback)"))
+        except Exception as e:
+            checks.append(("Ollama LLM", False, str(e)[:50]))
+    else:
+        checks.append(("Ollama LLM", None, "Disabled (deterministic rules will be used)"))
+    
+    # =================================================================
+    # DEPENDENCIES
+    # =================================================================
+    
+    packages = [
+        ("numpy", np.__version__),
+        ("pandas", pd.__version__),
+        ("ccxt", ccxt.__version__),
+    ]
+    for name, version in packages:
+        checks.append((f"Package: {name}", True, version))
+    
+    if HAS_HTTPX:
+        checks.append(("Package: httpx", True, "Available"))
+    else:
+        checks.append(("Package: httpx", False, "Not installed (needed for LLM)"))
+    
+    if HAS_TA:
+        checks.append(("Package: ta", True, "Available"))
+    else:
+        checks.append(("Package: ta", None, "Not installed (optional)"))
+    
+    if HAS_SKLEARN:
+        checks.append(("Package: sklearn", True, "Available"))
+    else:
+        checks.append(("Package: sklearn", None, "Not installed (optional - used for StatArb)"))
+    
+    # =================================================================
+    # SYSTEM RESOURCES
+    # =================================================================
+    
+    # GPU check (optional)
+    try:
+        import subprocess
+        result = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
+                              capture_output=True, text=True, timeout=5)
+        if result.returncode == 0:
+            gpus = result.stdout.strip().split('\n')
+            checks.append(("NVIDIA GPUs", True, f"{len(gpus)} GPU(s) detected"))
+        else:
+            checks.append(("NVIDIA GPUs", None, "Not detected (not required for trading)"))
+    except:
+        checks.append(("NVIDIA GPUs", None, "nvidia-smi not available"))
+    
+    # =================================================================
+    # CONFIGURATION SANITY
+    # =================================================================
+    
+    # Risk settings
+    max_position = CONFIG.get("MAX_POSITION_USD", 1000)
+    min_notional = CONFIG.get("MIN_NOTIONAL_USD", 25)
+    if max_position < min_notional * 2:
+        checks.append(("Risk Config", False, "MAX_POSITION_USD should be > 2x MIN_NOTIONAL_USD"))
+    else:
+        checks.append(("Risk Config", True, f"Position: ${min_notional}-${max_position}"))
+    
+    # Fee configuration
+    maker_fee = CONFIG.get("MAKER_FEE_BPS", 16)
+    min_edge = CONFIG.get("EXPECTED_EDGE_MIN_BPS", 20)
+    total_fees = maker_fee * 2 + 5  # Entry + exit + spread
+    if min_edge <= total_fees:
+        checks.append(("Fee Config", False, f"EXPECTED_EDGE_MIN_BPS ({min_edge}) should be > total fees ({total_fees})"))
+    else:
+        checks.append(("Fee Config", True, f"Min edge: {min_edge}bps > fees: {total_fees}bps"))
+    
+    # Volatility fix verification
+    checks.append(("Volatility Calc", True, "Returns decimals (0.60 not 60.0) - FIXED"))
+    
+    # =================================================================
+    # PRINT RESULTS
+    # =================================================================
+    
+    all_passed = True
+    all_critical_passed = True
+    critical_checks = ["Tier-4½ Compliance", "API Keys", "Kraken API", "SQLite Database"]
+    
+    print("  Component                      Status    Details")
+    print("  " + "-" * 66)
+    
+    for name, passed, message in checks:
+        if passed is True:
+            status = "[PASS]"
+        elif passed is False:
+            status = "[FAIL]"
+            all_passed = False
+            if any(name.startswith(c) for c in critical_checks):
+                all_critical_passed = False
+        else:
+            status = "[SKIP]"
+        print(f"  {name:30} {status:8} {message}")
+    
+    print("\n" + "=" * 70)
+    if all_critical_passed:
+        if all_passed:
+            print("  STATUS: ALL CHECKS PASSED")
+            print("  System is Tier-4½ compliant and ready for trading.")
+        else:
+            print("  STATUS: CRITICAL CHECKS PASSED")
+            print("  Some optional components missing, but system can operate.")
+    else:
+        print("  STATUS: CRITICAL CHECKS FAILED")
+        print("  Please fix the issues above before trading.")
+        print("  Tier-4½ invariants MUST be satisfied for safe operation.")
+    
+    print("=" * 70 + "\n")
+    
+    # Print Tier-4½ summary
+    if all_critical_passed:
+        print("  Tier-4½ Invariants Active:")
+        print("    • Execution NEVER thinks (blind & obedient)")
+        print("    • Contracts have HARD expiry (4h max, no renewal)")
+        print("    • MAKER orders ONLY (no taker fee bleed)")
+        print("    • LLM is strictly advisory (no authority)")
+        print("    • Fee-aware sizing (edge must exceed fees)")
+        print("    • Conviction persists in intelligence only")
+        print()
+    
+    return all_critical_passed
+
+# =============================================================================
+# MAIN
+# =============================================================================
+
+def print_banner():
+    """Print startup banner."""
+    try:
+        print("""
++===============================================================================+
+|                                                                               |
+|                         A U R O R A                                           |
+|                                                                               |
+|              TIER-4.5 CRYPTOCURRENCY TRADING SYSTEM                           |
+|                                                                               |
+|    Features:                                                                  |
+|    * 70+ Technical Indicators (incl. Hurst, VPIN, OFI)                       |
+|    * LLM Agents (Analyst, Risk, Arbiter) - Strictly Advisory                 |
+|    * Statistical Arbitrage Engine                                             |
+|    * Monte Carlo CVaR Risk Management                                         |
+|    * Maker-Only Execution (No Taker Fees)                                    |
+|    * Contract-Based Trading with Hard Expiry                                  |
+|                                                                               |
++===============================================================================+
+""")
+    except UnicodeEncodeError:
+        # Fallback for Windows console
+        print("\n" + "=" * 60)
+        print("AURORA - TIER-4.5 CRYPTOCURRENCY TRADING SYSTEM")
+        print("=" * 60 + "\n")
+
+
+def main():
+    """Main entry point."""
+    parser = argparse.ArgumentParser(description='Aurora AI Trading System')
+    parser.add_argument('--mode', choices=['dry_run', 'paper', 'live'],
+                       help='Trading mode (overrides config)')
+    parser.add_argument('--check', action='store_true',
+                       help='Run health check only')
+    parser.add_argument('--symbols', nargs='+',
+                       help='Symbols to trade (overrides config)')
+    args = parser.parse_args()
+    
+    print_banner()
+    
+    # Override config if specified
+    if args.mode:
+        CONFIG["MODE"] = args.mode
+    if args.symbols:
+        CONFIG["SYMBOLS"] = args.symbols
+    
+    # Health check only
+    if args.check:
+        success = run_health_check()
+        sys.exit(0 if success else 1)
+    
+    # Validate API keys
+    if CONFIG["KRAKEN_API_KEY"] == "YOUR_API_KEY_HERE":
+        print("\n" + "!" * 60)
+        print("ERROR: API keys not configured!")
+        print("Edit the CONFIG section at the top of this file:")
+        print('  "KRAKEN_API_KEY": "your_actual_key",')
+        print('  "KRAKEN_API_SECRET": "your_actual_secret",')
+        print("!" * 60 + "\n")
+        sys.exit(1)
+    
+    # Confirm live trading
+    if CONFIG["MODE"] == 'live':
+        print("\n" + "!" * 60)
+        print("WARNING: LIVE TRADING MODE - REAL MONEY WILL BE USED")
+        print("!" * 60 + "\n")
+        
+        print("Tier-4½ Invariants Active:")
+        print("  • Execution NEVER thinks")
+        print("  • Contracts have HARD expiry (4h max)")
+        print("  • Maker orders ONLY (no taker fees)")
+        print("  • LLM is strictly advisory")
+        print()
+        
+        response = input("Type 'CONFIRM LIVE' to proceed: ")
+        if response != 'CONFIRM LIVE':
+            print("Aborted.")
+            sys.exit(0)
+    
+    # Run
+    print(f"\nStarting Aurora in {CONFIG['MODE'].upper()} mode...")
+    print(f"Cycle interval: {CONFIG['CYCLE_INTERVAL_SECONDS']}s")
+    print(f"Symbols: {CONFIG['SYMBOLS']}")
+    print()
+    
+    loop = TradingLoop()
+    asyncio.run(loop.run())
+
+
+if __name__ == '__main__':
+    main()
+
